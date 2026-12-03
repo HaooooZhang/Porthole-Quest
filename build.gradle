@@ -26,6 +26,13 @@ sourceSets.main.resources {
     exclude("src/generated/**/.cache") // datagen cache files
 }
 
+tasks.named('processResources') {
+    // AUI CSS images resolve beneath its apricity resource root.
+    from('src/main/resources/assets/portholequest/textures/gui/icon/gui.png') {
+        into 'assets/apricityui/apricity/textures/portholequest'
+    }
+}
+
 repositories {
     maven {
         url "https://cursemaven.com"

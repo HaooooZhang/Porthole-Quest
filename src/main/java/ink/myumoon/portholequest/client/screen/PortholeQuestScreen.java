@@ -409,6 +409,9 @@ public final class PortholeQuestScreen extends ApricityScreen {
                     Mask.popSurfaceClip();
                 }
                 Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+                if (document == boundDocument && document.isCurrentGeneration(boundGeneration)) {
+                    QuestLogView.drawScrollbar(graphics, document, frameLeft, frameTop);
+                }
                 // Tab/chapter-list refreshes set listDirty, but they do not replace
                 // the native detail header. Keep drawing the current header until
                 // the detail itself is dirty; otherwise the title flashes for the
@@ -677,7 +680,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 || PortholeKeyMappings.FLOWCHART.getKeyModifier() != boundFlowchartModifier)) detailDirty = true;
         if (detail.kind() == ScreenViewState.Kind.QUEST
                 && (!PortholeKeyMappings.TRACK.getKey().equals(boundTrackKey)
-                || PortholeKeyMappings.TRACK.getKeyModifier() != boundTrackModifier)) refreshTrackActionState();
+                || PortholeKeyMappings.TRACK.getKeyModifier() != boundTrackModifier)) detailDirty = true;
         captureListScroll();
         captureDetailScroll();
         refreshTabs();
@@ -700,6 +703,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         if (snapshot.equals(updated)) return;
         if (flowchartDialog == null && sameExceptPinned(snapshot, updated)) {
             snapshot = updated;
+            listDirty = true;
             refreshTrackActionState();
             return;
         }
@@ -728,7 +732,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
         boolean selectedQuestChanged = detail.kind() == ScreenViewState.Kind.QUEST
                 && (!java.util.Objects.equals(previous.questDetails().get(detail.questId()), updated.questDetails().get(detail.questId()))
                 || !java.util.Objects.equals(previous.questHeaders().get(detail.questId()), updated.questHeaders().get(detail.questId()))
-                || !java.util.Objects.equals(questTitle(previous, detail.questId()), questTitle(updated, detail.questId())));
+                || !java.util.Objects.equals(findQuestEntry(previous, detail.questId()),
+                        findQuestEntry(updated, detail.questId())));
         boolean selectedChapterChanged = detail.kind() == ScreenViewState.Kind.CHAPTER
                 && (!java.util.Objects.equals(chapter(previous, detail.chapterId()), chapter(updated, detail.chapterId()))
                 || !java.util.Objects.equals(previous.chapterHeaders().get(detail.chapterId()),
@@ -773,17 +778,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 .anyMatch(quest -> quest.questId() == detail.questId() && quest.pinned());
         track.setAttribute("aria-disabled", Boolean.toString(waiting));
         Element label = track.querySelector(".detail-action-label");
-        if (label != null) label.setTextContent(PortholeKeyMappings.trackLabel(tracked, true).getString());
-        boundTrackKey = PortholeKeyMappings.TRACK.getKey();
-        boundTrackModifier = PortholeKeyMappings.TRACK.getKeyModifier();
+        if (label != null) label.setTextContent(PortholeKeyMappings.trackLabel(tracked, false).getString());
         document.commitRenderState();
-    }
-
-    private static String questTitle(QuestLogSnapshot source, long questId) {
-        return source.groups().stream().flatMap(group -> group.chapters().stream())
-                .flatMap(chapter -> chapter.entries().stream())
-                .filter(entry -> entry.questId() == questId).map(QuestLogSnapshot.Entry::title)
-                .findFirst().orElse(null);
     }
 
     private static QuestLogSnapshot.Chapter chapter(QuestLogSnapshot source, long chapterId) {
@@ -882,7 +878,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         refreshTabs();
         var listGroups = ChapterGroupTabs.select(visibleGroups, effectiveGroup);
         String groupTitle = effectiveGroup.all() ? allGroupTitle() : listGroups.getFirst().title();
-        hoverTargets = QuestLogView.render(document, listGroups, groupTitle, filter, expanded, defaultExpanded,
+        hoverTargets = QuestLogView.render(document, listGroups, snapshot, groupTitle, filter, expanded, defaultExpanded,
                 () -> getLinkedDocument() == document && document.isCurrentGeneration(generation) && bindingVersion == version,
                 this::changeFilter, this::clickChapter, this::openQuest, detail);
         if (rebindDetail) {
@@ -952,7 +948,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     }
 
     private static String allGroupTitle() {
-        return Component.translatable("ui.portholequest.filter.all").getString();
+        return Component.translatable("ui.portholequest.group.all").getString();
     }
 
     private void refreshTabs() {
@@ -1252,11 +1248,16 @@ public final class PortholeQuestScreen extends ApricityScreen {
         Document document = getLinkedDocument();
         if (listDirty || document == null || document != boundDocument || !document.isCurrentGeneration(boundGeneration)) return;
         Position local = document.guiToDocumentPosition(new Position(mouseX, mouseY));
-        var entry = QuestLogView.tooltipAt(document, hoverTargets, local.x, local.y);
-        if (entry == null) return;
+        var target = QuestLogView.tooltipAt(document, hoverTargets, local.x, local.y);
+        if (target == null) return;
+        var entry = target.entry();
+        if (entry == null) {
+            graphics.renderTooltip(font, Component.literal(target.fullTitle()), mouseX, mouseY);
+            return;
+        }
         var header = snapshot.questHeaders().get(entry.questId());
         var lines = new ArrayList<Component>();
-        lines.add(Component.literal(entry.title()));
+        lines.add(Component.literal(target.fullTitle()));
         if (header != null && !header.subtitle().isBlank()) {
             lines.add(Component.literal(header.subtitle()).withStyle(ChatFormatting.GRAY));
         }

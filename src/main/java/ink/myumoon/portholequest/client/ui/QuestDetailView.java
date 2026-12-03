@@ -24,8 +24,11 @@ import java.util.function.BooleanSupplier;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** Read-only Quest Detail body. Actions remain disabled until the later action slices. */
+/** Scrollable quest description, conditions and reward slots. */
 public final class QuestDetailView {
+    private static final int DESCRIPTION_WIDTH = 166;
+    private static final int DESCRIPTION_VERTICAL_PADDING = 4;
+
     public record HitResult(Style style, List<Component> tooltip) {
         public static final HitResult EMPTY = new HitResult(null, List.of());
 
@@ -75,6 +78,7 @@ public final class QuestDetailView {
         if (state.kind() != ScreenViewState.Kind.QUEST) return emptyView();
         Element content = document.createElement("div");
         content.setAttribute("id", "detail-content");
+        content.setAttribute("class", "quest-detail-content");
         content.setAttribute("aria-label", "quest-detail");
         int headerHeight = headerHeight(panel);
         content.setInlineStyleProperty("top", headerHeight + "px");
@@ -91,6 +95,7 @@ public final class QuestDetailView {
         var tooltipTargets = new ArrayList<TooltipTarget>();
         var actionPlacements = new HashMap<QuestAction, Element>();
         var descriptionText = new ArrayList<TextPlacement>();
+        Font font = Minecraft.getInstance().font;
         Element descriptionContainer = null;
         Element expandButton = null;
         TextPlacement descriptionPlacement = null;
@@ -98,13 +103,11 @@ public final class QuestDetailView {
         if (detail.descriptionHidden()) {
             append(document, content, "detail-note", Component.translatable("ui.portholequest.description_hidden").getString(), 0);
         } else if (!detail.description().overviewParts().isEmpty() || detail.description().hasImages() || detail.paginated()) {
-            append(document, content, "detail-section-label", Component.translatable("ui.portholequest.description").getString(), 0);
             Element description = append(document, content, "quest-description", "", 0);
             descriptionContainer = description;
-            Font font = Minecraft.getInstance().font;
             int previewLimit = Config.DESCRIPTION_PREVIEW_LINES.get();
             Component component = DescriptionTextLayout.compose(detail.description().overviewParts());
-            List<FormattedCharSequence> wrapped = DescriptionTextLayout.wrap(component, font, 178);
+            List<FormattedCharSequence> wrapped = DescriptionTextLayout.wrap(component, font, DESCRIPTION_WIDTH);
             descriptionRows = wrapped.size();
             int visible = descriptionExpanded ? descriptionRows : Math.min(descriptionRows, previewLimit);
             if (visible > 0) {
@@ -113,18 +116,22 @@ public final class QuestDetailView {
                 descriptionPlacement = new TextPlacement(component, wrapped, visible, anchor);
                 descriptionText.add(descriptionPlacement);
             }
-            int displayedRows = descriptionExpanded ? descriptionRows : Math.min(descriptionRows, previewLimit);
-            description.setInlineStyleProperty("height", Math.max(3, displayedRows * 9 + 6) + "px");
+            description.setInlineStyleProperty("height", (visible * 9 + DESCRIPTION_VERTICAL_PADDING) + "px");
             boolean mediaOrPages = detail.description().hasImages() || detail.paginated();
             int dialogLimit = Math.max(previewLimit + 1, Config.DESCRIPTION_DIALOG_LINES.get());
             boolean openDialog = QuestLogSnapshot.descriptionNeedsDialog(
                     detail.description().hasImages(), detail.paginated(), descriptionRows, dialogLimit);
             if (mediaOrPages || descriptionRows > previewLimit) {
-                String action = openDialog ? "read_description"
-                        : descriptionExpanded ? "collapse_description" : "expand_description";
-                Element expand = append(document, content, "detail-expand-button",
-                        Component.translatable("ui.portholequest." + action).getString(), state.questId());
+                Component label = openDialog ? Component.translatable("ui.portholequest.read_description")
+                        : descriptionToggleLabel(descriptionExpanded);
+                int labelWidth = openDialog ? font.width(label) : Math.max(
+                        font.width(descriptionToggleLabel(false)), font.width(descriptionToggleLabel(true)));
+                Element actions = append(document, content, "detail-description-actions", "", 0);
+                Element expand = append(document, actions, "detail-expand-button", "", state.questId());
+                QuestLogView.appendButtonPlates(document, expand, Math.clamp(labelWidth + 8, 24, DESCRIPTION_WIDTH), 27, 3);
+                append(document, expand, "quest-button-label", label.getString(), 0);
                 expandButton = expand;
+                expand.setAttribute("aria-disabled", "false");
                 expand.setAttribute("aria-expanded", Boolean.toString(descriptionExpanded));
                 expand.setAttribute("role", "button");
                 expand.addEventListener("click", event -> {
@@ -136,31 +143,43 @@ public final class QuestDetailView {
             }
         }
 
-        append(document, content, "detail-section-label", Component.translatable("ui.portholequest.tasks").getString(), 0);
-        if (detail.tasks().isEmpty()) {
-            append(document, content, "detail-note", Component.translatable("ui.portholequest.no_tasks").getString(), 0);
-        } else {
-            for (var task : detail.tasks()) {
+        if (!detail.tasks().isEmpty()) {
+            long completed = detail.tasks().stream().filter(QuestLogSnapshot.TaskDetail::completed).count();
+            appendSectionHeading(document, content, "tasks", completed + "/" + detail.tasks().size());
+            for (int index = 0; index < detail.tasks().size(); index++) {
+                if (index > 0) append(document, content, "quest-task-divider list-dots", "", 0);
+                var task = detail.tasks().get(index);
                 Element row = append(document, content, "quest-task-row", "", task.id());
                 row.setAttribute("data-task-id", Long.toUnsignedString(task.id(), 16));
                 row.setAttribute("data-task-type", task.typeId());
-                Element icon = append(document, row, "detail-inline-icon", "", 0);
-                icons.add(new IconPlacement(task.iconJson(), icon));
+                Element slot = append(document, row, "list-sprite quest-item-slot", "", 0);
+                Element icon = append(document, slot, "detail-inline-icon", "", 0);
+                icons.add(new IconPlacement(task.iconJson(), icon, task.completed() ? 14 : -1, ""));
                 append(document, row, "quest-task-title", task.title(), 0);
-                String progress = task.progressHidden()
+                boolean showNumbers = !task.progressHidden() && task.maxProgress() > 1;
+                String progress = !showNumbers
                         ? (task.completed() ? Component.translatable("ui.portholequest.complete").getString()
                         : Component.translatable("ui.portholequest.incomplete").getString())
                         : task.progress() + "/" + task.maxProgress();
-                append(document, row, "quest-task-progress", progress, 0);
+                Element progressLine = append(document, row, "quest-task-progress", "", 0);
+                if (task.completed()) progressLine.setAttribute("class", "quest-task-progress quest-task-complete");
+                append(document, progressLine, "quest-task-progress-text", progress, 0);
+                if (showNumbers) {
+                    appendProgressBar(document, progressLine, task.progress(), task.maxProgress());
+                }
                 QuestAction submit = new QuestAction(QuestAction.Type.SUBMIT_TASK, task.id());
                 boolean submitAllowed = task.action() == QuestLogSnapshot.TaskAction.SUBMIT && task.canSubmit();
                 String action = switch (task.action()) {
                     case AUTOMATIC -> Component.translatable("ui.portholequest.task_automatic").getString();
                     case PASSIVE -> Component.translatable("ui.portholequest.task_passive").getString();
-                    case SUBMIT -> task.completed() ? Component.translatable("ui.portholequest.complete").getString()
-                            : Component.translatable("ui.portholequest.task_submit").getString();
+                    case SUBMIT -> Component.translatable(submitAllowed
+                            ? "ui.portholequest.task_submit" : "ui.portholequest.task_manual").getString();
                 };
-                Element actionElement = append(document, row, "quest-task-action", action, 0);
+                int actionWidth = Math.clamp(font.width(action) + 8, 24, 62);
+                row.setInlineStyleProperty("padding-right", (actionWidth + 5) + "px");
+                Element actionElement = append(document, row, "quest-task-action", "", 0);
+                QuestLogView.appendButtonPlates(document, actionElement, actionWidth, 27, 3);
+                append(document, actionElement, "quest-button-label", action, 0);
                 boolean waiting = submitAllowed && isPending.test(submit);
                 actionElement.setAttribute("aria-disabled", Boolean.toString(!submitAllowed || waiting));
                 actionElement.setAttribute("data-action", task.action().name().toLowerCase());
@@ -177,29 +196,25 @@ public final class QuestDetailView {
             }
         }
 
-        append(document, content, "detail-section-label", Component.translatable("ui.portholequest.rewards").getString(), 0);
-        if (detail.rewards().isEmpty()) {
-            append(document, content, "detail-note", Component.translatable("ui.portholequest.no_rewards").getString(), 0);
-        } else {
+        if (!detail.rewards().isEmpty()) {
+            appendSectionHeading(document, content, "rewards", Integer.toString(detail.rewards().size()));
             Element grid = append(document, content, "quest-reward-grid", "", 0);
             for (var reward : detail.rewards()) {
                 Element card = append(document, grid, "quest-reward-card reward-" + reward.state().name().toLowerCase(), "", reward.id());
                 card.setAttribute("data-reward-id", Long.toUnsignedString(reward.id(), 16));
                 card.setAttribute("data-reward-type", reward.typeId());
-                Element icon = append(document, card, "detail-inline-icon", "", 0);
-                icons.add(new IconPlacement(reward.iconJson(), icon));
-                append(document, card, "quest-reward-title", reward.title(), 0);
                 QuestAction claim = new QuestAction(QuestAction.Type.CLAIM_REWARD, reward.id());
                 boolean claimAllowed = reward.state() == QuestLogSnapshot.RewardState.CAN_CLAIM && !reward.automatic();
+                Element slot = append(document, card, "list-sprite quest-item-slot", "", 0);
+                Element icon = append(document, slot, "detail-inline-icon", "", 0);
+                int badge = reward.state() == QuestLogSnapshot.RewardState.CLAIMED ? 14 : claimAllowed ? 27 : -1;
+                icons.add(new IconPlacement(reward.iconJson(), icon, badge, reward.buttonText()));
                 boolean waiting = claimAllowed && isPending.test(claim);
                 String rewardState = switch (reward.state()) {
                     case CAN_CLAIM -> Component.translatable("ui.portholequest.reward_can_claim").getString();
                     case CLAIMED -> Component.translatable("ui.portholequest.reward_claimed").getString();
                     case CANT_CLAIM -> Component.translatable("ui.portholequest.reward_locked").getString();
                 };
-                Element stateElement = append(document, card, "quest-reward-state", reward.automatic()
-                        ? Component.translatable("ui.portholequest.reward_automatic").getString() : rewardState, 0);
-                stateElement.setAttribute("aria-disabled", Boolean.toString(!claimAllowed || waiting));
                 card.setAttribute("aria-disabled", Boolean.toString(!claimAllowed || waiting));
                 if (claimAllowed) actionPlacements.put(claim,
                         card);
@@ -217,6 +232,29 @@ public final class QuestDetailView {
         }
         return new QuestDetailView(icons, content, tooltipTargets, actionPlacements, descriptionText, descriptionContainer,
                 expandButton, descriptionPlacement, Config.DESCRIPTION_PREVIEW_LINES.get(), descriptionExpanded);
+    }
+
+    private static void appendSectionHeading(Document document, Element content, String key, String count) {
+        Element heading = append(document, content, "quest-section-heading", "", 0);
+        append(document, heading, "quest-section-name", Component.translatable("ui.portholequest." + key).getString(), 0);
+        append(document, heading, "quest-section-dots list-dots", "", 0);
+        append(document, heading, "quest-section-count", count, 0);
+    }
+
+    private static Component descriptionToggleLabel(boolean expanded) {
+        return Component.translatable(expanded
+                ? "ui.portholequest.collapse_description" : "ui.portholequest.expand_description");
+    }
+
+    private static void appendProgressBar(Document document, Element progressLine, long progress, long maximum) {
+        int barWidth = 48;
+        Element track = append(document, progressLine, "quest-progress-track", "", 0);
+        QuestLogView.tileStrip(document, track, barWidth, 1, 42, 8, 1);
+        int fillWidth = (int) Math.round(Math.clamp((double) progress / maximum, 0, 1) * barWidth);
+        if (fillWidth > 0) {
+            Element fill = append(document, track, "quest-progress-fill", "", 0);
+            QuestLogView.tileStrip(document, fill, fillWidth, 15, 42, 8, 1);
+        }
     }
 
     private static QuestDetailView emptyView() {
@@ -238,10 +276,8 @@ public final class QuestDetailView {
                 : Math.min(previewRows, descriptionPlacement.allLines().size());
         descriptionPlacement.setVisibleRows(rows);
         descriptionPlacement.anchor().setInlineStyleProperty("height", (rows * 9) + "px");
-        descriptionContainer.setInlineStyleProperty("height", Math.max(3, rows * 9 + 6) + "px");
-        expandButton.setTextContent(Component.translatable(expanded
-                ? "ui.portholequest.collapse_description"
-                : "ui.portholequest.expand_description").getString());
+        descriptionContainer.setInlineStyleProperty("height", (rows * 9 + DESCRIPTION_VERTICAL_PADDING) + "px");
+        expandButton.querySelector(".quest-button-label").setTextContent(descriptionToggleLabel(expanded).getString());
         expandButton.setAttribute("aria-expanded", Boolean.toString(expanded));
     }
 
@@ -258,11 +294,29 @@ public final class QuestDetailView {
             try {
                 pose.translate(left, top, 300);
                 pose.scale(scale, scale, 1);
+                Font font = Minecraft.getInstance().font;
                 for (var placement : icons) {
                     var rect = placement.anchor().getBoundingClientRect();
                     pose.pushPose();
                     pose.translate((float) rect.x, (float) rect.y, 0);
+                    pose.pushPose();
+                    // Keep item-model depth between the paper and the corner return button.
+                    pose.scale(1, 1, 0.2F);
                     placement.icon().draw(graphics, 0, 0, 16, 16);
+                    pose.popPose();
+                    pose.translate(0, 0, 40);
+                    if (placement.badgeU() >= 0) {
+                        int badgeY = placement.rewardText().isEmpty() ? 10 : -2;
+                        graphics.blit(QuestLogView.ATLAS, 10, badgeY, placement.badgeU(), 23, 8, 8,
+                                QuestLogView.ATLAS_WIDTH, QuestLogView.ATLAS_HEIGHT);
+                    }
+                    if (!placement.rewardText().isEmpty()) {
+                        int textWidth = font.width(placement.rewardText());
+                        float textScale = Math.min(1.0F, 17.0F / Math.max(1, textWidth));
+                        pose.translate(17 - textWidth * textScale, 17 - 8 * textScale, 0);
+                        pose.scale(textScale, textScale, 1);
+                        graphics.drawString(font, placement.rewardText(), 0, 0, 0xfffcf7e8, true);
+                    }
                     pose.popPose();
                 }
                 for (var placement : descriptionText) {
@@ -274,7 +328,7 @@ public final class QuestDetailView {
                         line = DescriptionTextLayout.highlightLink(line, hoveredClick);
                         pose.pushPose();
                         pose.translate((float) rect.x, (float) rect.y + lineIndex * 9, 0);
-                        graphics.drawString(Minecraft.getInstance().font, line, 0, 0, 0xff423027, false);
+                        graphics.drawString(font, line, 0, 0, 0xff807460, false);
                         pose.popPose();
                     }
                 }
@@ -354,9 +408,9 @@ public final class QuestDetailView {
         private Component component() { return component; }
     }
 
-    private record IconPlacement(PreparedIcon icon, Element anchor) {
-        private IconPlacement(String json, Element anchor) {
-            this(PreparedIcon.parse(json), anchor);
+    private record IconPlacement(PreparedIcon icon, Element anchor, int badgeU, String rewardText) {
+        private IconPlacement(String json, Element anchor, int badgeU, String rewardText) {
+            this(PreparedIcon.parse(json), anchor, badgeU, rewardText);
         }
     }
 

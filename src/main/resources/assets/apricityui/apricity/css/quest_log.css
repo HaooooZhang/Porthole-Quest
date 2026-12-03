@@ -35,23 +35,73 @@ body {
     background: transparent;
 }
 #list-heading {
-    position: absolute; left: 0; top: 0; width: 120px; height: 16px;
-    padding: 3px 4px; overflow: hidden; background: #bda57f;
+    position: absolute; left: 5px; top: 4px; width: 110px; height: 10px;
+    font-weight: 700;
+    white-space: nowrap; overflow: hidden;
 }
 #list-entries {
-    position: absolute; left: 0; top: 16px; width: 120px; height: 160px;
+    position: absolute; left: 4px; top: 18px; width: 113px; height: 151px;
     overflow-y: auto; overflow-x: hidden;
+    /* Keep Apricity's drag target and gutter. The journal draws the atlas art in their place. */
+    scrollbar-width: 2px;
+    scrollbar-color: transparent transparent;
 }
+.list-divider {
+    position: absolute; left: 4px; width: 110px; height: 1px;
+    pointer-events: none;
+}
+#list-heading-divider { top: 15px; background-color: #c4b28d; }
+#list-footer-divider { top: 171px; }
 #list-switches {
-    position: absolute; left: 0; top: 176px; width: 120px; height: 16px;
-    display: flex; overflow: hidden; background: #bda57f;
+    position: absolute; left: 4px; top: 173px; width: 111px; height: 17px;
+    display: flex; overflow: hidden;
 }
 .filter-button {
-    width: 40px; height: 16px; flex-shrink: 0;
-    padding: 2px 0 3px; border: 1px solid transparent; text-align: center;
+    position: relative; width: 37px; height: 17px; flex-shrink: 0;
+    color: #807460; text-align: center; cursor: pointer;
 }
-.filter-button.selected { border-color: #624331; background: #d0bb95; }
-.filter-button:hover, .chapter-row:hover, .quest-row:hover { background: #eee5d0; }
+.filter-button.selected, .filter-button:hover { color: #423027; }
+.filter-label {
+    position: absolute; left: 0; top: 4px; width: 37px; height: 10px;
+    white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.list-sprite {
+    position: absolute; pointer-events: none; image-rendering: pixelated;
+    background-image: url("../textures/portholequest/gui.png");
+    background-size: 150px 130px; background-repeat: no-repeat;
+}
+.filter-stamp { position: absolute; top: 0; height: 16px; pointer-events: none; }
+.filter-stamp .strip-fragment { height: 16px; }
+.list-dots { background-image: repeating-linear-gradient(90deg, #c4b28d 0px, #c4b28d 1px, transparent 1px, transparent 2px); }
+.chapter-block { width: 110px; margin-bottom: 5px; }
+.chapter-row, .quest-row { position: relative; width: 110px; cursor: pointer; }
+.chapter-row { height: 13px; }
+.quest-row { height: 11px; }
+.chapter-row:hover, .quest-row:hover { background-color: #f0e6c9; }
+.chapter-open { left: 1px; top: 5px; width: 5px; height: 3px; background-position: -2px -2px; }
+.chapter-closed { left: 2px; top: 4px; width: 3px; height: 5px; background-position: -16px -1px; }
+.chapter-leader { position: absolute; height: 1px; pointer-events: none; }
+.chapter-count, .list-title-text {
+    position: absolute; height: 10px; white-space: nowrap; overflow: hidden;
+}
+.left-chapter-title { position: absolute; left: 9px; top: 1px; }
+.list-title-line { position: relative; height: 11px; }
+.list-title-text { left: 0; right: 0; top: 1px; }
+.list-title-highlight { position: absolute; left: -2px; top: 0; height: 10px; pointer-events: none; }
+.strip-fragment { top: 0; height: 10px; }
+.chapter-count { top: 2px; right: 2px; color: #807460; text-align: right; pointer-events: none; }
+.quest-branch { left: 3px; top: 0; width: 3px; height: 11px; background-position: -52px 0; }
+.quest-branch-end { left: 3px; top: 0; width: 3px; height: 6px; background-position: -65px 0; }
+.quest-branch-stem { position: absolute; left: 3px; top: 11px; width: 1px; background-color: #d6c6a4; pointer-events: none; }
+.quest-status { left: 8px; top: 1px; width: 8px; height: 8px; }
+.status-available { background-position: -1px -23px; }
+.status-complete { background-position: -14px -23px; }
+.status-reward { background-position: -27px -23px; }
+.status-locked { background-position: -39px -23px; }
+.left-quest-title { position: absolute; left: 18px; top: 0; }
+.quest-row[data-state="locked"] .left-quest-title { color: #9b8e75; }
+.quest-row[data-state="complete"] .left-quest-title { color: #807460; }
+.current-entry { left: 106px; top: 2px; width: 3px; height: 5px; background-position: -83px 0; }
 #detail-panel {
     position: absolute;
     left: 128px;
@@ -72,27 +122,66 @@ body {
 #detail-subtitle { width: 176px; line-height: 9px; text-align: center; word-break: break-all; overflow: hidden; }
 .detail-subtitle-line { display: block; min-height: 9px; line-height: 9px; }
 #detail-status { width: 176px; height: 9px; line-height: 9px; text-align: center; color: #776c60; }
+#detail-header.quest-detail-header { padding: 0; }
+.quest-icon-frame { left: 83px; top: 10px; width: 26px; height: 26px; background-position: 0 -67px; }
+.quest-detail-header #detail-icon { position: absolute; left: 88px; top: 15px; margin: 0; }
+.quest-detail-header #detail-title { position: absolute; left: 8px; top: 38px; margin: 0; }
+.quest-title-divider { left: 77px; top: 47px; width: 39px; height: 3px; background-position: -56px -68px; }
+.quest-detail-header #detail-subtitle { position: absolute; left: 8px; top: 51px; color: #807460; }
+.quest-detail-header .detail-subtitle-line { white-space: nowrap; }
+.quest-status-stamp { position: absolute; right: 12px; top: 7px; height: 14px; }
+.quest-status-stamp .strip-fragment { height: 14px; }
+.quest-status-stamp-text {
+    position: absolute; left: 3px; right: 3px; top: 3px; height: 9px;
+    text-align: center; white-space: nowrap; overflow: hidden;
+}
+.quest-status-neutral { color: #807460; }
+.quest-status-active { color: #a83e2f; }
+.quest-status-complete { color: #51803f; }
 #detail-content { position: absolute; left: 0; top: 64px; width: 192px; height: 112px; overflow-y: auto; overflow-x: hidden; padding: 0 4px; }
-#detail-empty { padding: 6px 4px; color: #a79779; word-break: break-all; }
-#detail-content .detail-section-label { padding: 4px 3px 2px; color: #776c60; border-bottom: 1px solid #bda57f; }
+#detail-content.quest-detail-content {
+    padding: 0 10px 3px;
+    scrollbar-width: 2px; scrollbar-color: #967858 #ded0af;
+}
+.detail-empty { padding: 6px 4px; color: #a79779; word-break: break-all; }
 .detail-note { padding: 5px 3px; color: #a79779; word-break: break-all; }
-.quest-description { padding: 3px; line-height: 9px; word-break: break-all; }
+.quest-detail-content .detail-empty, .quest-detail-content .detail-note { text-align: center; }
+.quest-description { padding: 2px; line-height: 9px; word-break: break-all; }
 .quest-description-line { min-height: 9px; }
-.detail-expand-button { margin: 2px 3px; padding: 2px 3px; height: 14px; border: 1px solid #9a8060; background: #d0bb95; text-align: center; cursor: pointer; }
-.quest-task-row { position: relative; min-height: 27px; padding: 3px 3px 3px 23px; border-top: 1px solid #bda57f; word-break: break-all; }
-.detail-inline-icon { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; pointer-events: none; }
-.quest-task-title { min-height: 9px; padding-right: 2px; }
-.quest-task-progress { color: #776c60; min-height: 9px; }
-.quest-task-action { position: absolute; right: 3px; bottom: 3px; min-width: 24px; height: 11px; padding: 1px 2px; border: 1px solid #9a8060; background: #d0bb95; color: #776c60; line-height: 9px; text-align: center; pointer-events: none; }
-.quest-task-row[data-task-type] .quest-task-title { padding-right: 32px; }
-.quest-reward-grid { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; }
-.quest-reward-card { position: relative; width: 56px; min-height: 39px; padding: 2px 2px 2px 21px; border: 1px solid #9a8060; background: #d0bb95; word-break: break-all; }
-.quest-reward-card .detail-inline-icon { left: 2px; top: 2px; }
-.quest-reward-title { min-height: 18px; line-height: 9px; }
-.quest-reward-state { min-height: 9px; color: #776c60; line-height: 9px; }
-.reward-can_claim { border-color: #b4942e; }
-.reward-claimed { border-color: #688b58; }
-.reward-cant_claim { opacity: 0.72; }
+.detail-description-actions { position: relative; height: 15px; margin-bottom: 2px; }
+.detail-expand-button { position: absolute; right: 0; bottom: 0; height: 13px; cursor: pointer; }
+.quest-section-heading { display: flex; align-items: center; gap: 3px; height: 13px; }
+.quest-section-name, .quest-section-count { flex-shrink: 0; white-space: nowrap; }
+.quest-section-dots { flex: 1; min-width: 0; height: 1px; margin-top: 4px; }
+.quest-section-count { color: #807460; }
+.quest-task-row { position: relative; min-height: 21px; padding: 1px 29px 2px 22px; word-break: break-all; }
+.quest-task-divider { height: 1px; }
+.quest-item-slot { left: 0; top: 0; width: 18px; height: 18px; background-position: -31px -68px; }
+.quest-task-row .quest-item-slot { top: 1px; }
+.detail-inline-icon { position: absolute; left: 1px; top: 1px; width: 16px; height: 16px; pointer-events: none; }
+.quest-task-title { min-height: 9px; }
+.quest-task-progress { display: flex; align-items: center; min-height: 9px; gap: 3px; color: #807460; }
+.quest-task-progress-text { min-width: 0; white-space: nowrap; overflow: hidden; }
+.quest-task-complete { color: #51803f; }
+.quest-progress-track { position: relative; height: 3px; flex: 0 0 48px; }
+.quest-progress-fill { position: absolute; left: 0; top: 0; height: 3px; }
+.quest-progress-track .strip-fragment { height: 3px; }
+.quest-task-action {
+    position: absolute; right: 0; top: 4px; height: 13px; color: #807460;
+    overflow: hidden; pointer-events: none;
+}
+.quest-task-action[aria-disabled="false"] { color: #423027; }
+.quest-button-plate { position: absolute; left: 0; top: 0; height: 13px; pointer-events: none; }
+.quest-button-plate .strip-fragment { height: 13px; }
+.quest-button-hover, [aria-disabled="false"]:hover > .quest-button-normal { display: none; }
+[aria-disabled="false"]:hover > .quest-button-hover { display: block; }
+.quest-button-label {
+    position: absolute; top: 2px; left: 3px; right: 3px;
+    text-align: center; white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.quest-reward-grid { display: flex; flex-wrap: wrap; gap: 3px; padding-top: 1px; }
+.quest-reward-card { position: relative; width: 18px; height: 18px; flex: 0 0 18px; }
+.quest-reward-card[aria-disabled="false"]:hover .quest-item-slot { filter: brightness(1.1); }
 .chapter-detail-row { position: relative; min-height: 18px; padding: 4px 3px 4px 15px; border-top: 1px solid #bda57f; cursor: pointer; }
 .chapter-detail-row:hover { background: #eee5d0; }
 .chapter-detail-title { word-break: break-all; }
@@ -105,15 +194,21 @@ body {
 .quest-task-action[aria-disabled="false"], .quest-reward-card[aria-disabled="false"], .detail-action-track[aria-disabled="false"] { pointer-events: auto; cursor: pointer; }
 .detail-action-flowchart:hover { background: #eee5d0; }
 .detail-action-label { width: 100%; height: 10px; line-height: 10px; white-space: nowrap; }
+#detail-footer.quest-detail-footer { left: 10px; width: 162px; gap: 4px; padding: 0; }
+.quest-detail-footer .detail-action-button {
+    position: relative; width: 79px; height: 13px; flex: 0 0 79px;
+    border: 0; background: transparent;
+}
+.quest-detail-footer .detail-action-label, .detail-action-key {
+    position: absolute; top: 2px; right: 3px; width: auto; height: 10px;
+    white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.quest-detail-footer .detail-action-label { left: 11px; text-align: left; }
+.detail-action-key { color: #807460; text-align: right; }
+.quest-track-mark { left: 4px; top: 3px; width: 5px; height: 7px; background-position: -96px -104px; }
+.quest-flowchart-mark { left: 3px; top: 3px; width: 7px; height: 7px; background-position: -108px -104px; }
 .detail-context { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 1px solid #624331; pointer-events: none; }
-.chapter-row, .quest-row { position: relative; }
-.chapter-row { min-height: 21px; padding: 5px 3px 6px; border-top: 1px solid #bda57f; background: #d0bb95; }
-.quest-row { min-height: 17px; padding: 4px 3px; }
-.chapter-title { margin-left: 10px; max-width: 100px; word-break: break-all; }
-.quest-title { margin-left: 13px; max-width: 85px; word-break: break-all; }
 .row-marker { position: absolute; left: 3px; width: 8px; height: 9px; text-align: center; }
-.expand-marker { top: 6px; }
-.quest-row .row-marker { top: 4px; }
 .state-locked { color: #776c60; }
 .state-available { color: #4c6660; }
 .state-complete { color: #4d7640; }

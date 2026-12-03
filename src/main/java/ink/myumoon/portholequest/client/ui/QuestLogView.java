@@ -3,40 +3,82 @@ package ink.myumoon.portholequest.client.ui;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.event.MouseEvent;
+import ink.myumoon.portholequest.Config;
+import ink.myumoon.portholequest.PortholeQuest;
 import ink.myumoon.portholequest.model.ListFilter;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import ink.myumoon.portholequest.client.screen.ScreenViewState;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.Style;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 
 import java.util.Map;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
-/** R2 list projection. Detail navigation is added by the later read-only block. */
+/** Left journal page. The snapshot owns quest state and AUI owns layout and scrolling. */
 public final class QuestLogView {
+    private static final int CHAPTER_TITLE_LEFT = 9;
+    private static final int CHAPTER_TITLE_MAX_LINES = 3;
+    private static final int CHAPTER_LEADER_TOP = 9;
+    private static final int CHAPTER_CENTERED_LEADER_TOP = 6;
+    private static final int COUNT_RIGHT = 108;
+    private static final int QUEST_TITLE_WIDTH = 84;
+    private static final int QUEST_TITLE_MAX_LINES = 4;
+    private static final int TITLE_LINE_HEIGHT = 11;
+    private static final String ELLIPSIS = "...";
+    private static final int HIGHLIGHT_WIDTH = 24;
+    private static final int HIGHLIGHT_CAP_WIDTH = 3;
+    private static final int FILTER_BUTTON_WIDTH = 37;
+    private static final int FILTER_STAMP_WIDTH = 27;
+    private static final int FILTER_STAMP_CAP_WIDTH = 11;
+    static final int ATLAS_WIDTH = 150;
+    static final int ATLAS_HEIGHT = 130;
+    static final ResourceLocation ATLAS = ResourceLocation.fromNamespaceAndPath(
+            PortholeQuest.MODID, "textures/gui/icon/gui.png");
+    private static final int SCROLLBAR_WIDTH = 2;
+
     private QuestLogView() {}
 
-    public static List<HoverTarget> render(Document document, List<QuestLogSnapshot.Group> groups, String groupTitle, ListFilter filter,
+    public static List<HoverTarget> render(Document document, List<QuestLogSnapshot.Group> groups,
+                              QuestLogSnapshot snapshot, String groupTitle, ListFilter filter,
                               Map<Long, Boolean> expanded, boolean defaultExpanded,
                               BooleanSupplier currentBinding, Consumer<ListFilter> changeFilter,
                               LongConsumer clickChapter, Consumer<QuestLogSnapshot.Entry> openQuest, ScreenViewState detail) {
         var hoverTargets = new ArrayList<HoverTarget>();
+        Font font = Minecraft.getInstance().font;
         Element list = require(document, "#list-entries");
         Element switches = require(document, "#list-switches");
         list.replaceChildren();
         // Replacing controls also discards their old listeners on snapshot/DOM rebuild.
         switches.replaceChildren();
-        require(document, "#list-heading").setTextContent(groupTitle);
+        require(document, "#list-heading").setTextContent(shorten(font, groupTitle, 110, Style.EMPTY.withBold(true)));
 
         for (ListFilter mode : ListFilter.values()) {
-            Element button = append(document, switches, "filter-button" + (filter == mode ? " selected" : ""),
-                    Component.translatable("ui.portholequest.filter." + mode.name().toLowerCase(java.util.Locale.ROOT)).getString(), 0);
-            button.setAttribute("id", "filter-" + mode.name().toLowerCase(java.util.Locale.ROOT));
+            boolean selected = filter == mode;
+            String modeName = mode.name().toLowerCase(java.util.Locale.ROOT);
+            String label = Component.translatable("ui.portholequest.filter." + modeName).getString();
+            Element button = append(document, switches, selected ? "filter-button selected" : "filter-button", "", 0);
+            if (selected) {
+                Element stamp = append(document, button, "filter-stamp", "", 0);
+                int stampWidth = Mth.clamp(font.width(label) + 10, FILTER_STAMP_WIDTH, FILTER_BUTTON_WIDTH);
+                stamp.setInlineStyleProperty("left", ((FILTER_BUTTON_WIDTH - stampWidth) / 2) + "px");
+                tileStrip(document, stamp, stampWidth, 52, 41, FILTER_STAMP_WIDTH, FILTER_STAMP_CAP_WIDTH);
+            }
+            append(document, button, "filter-label", label, 0);
+            button.setAttribute("id", "filter-" + modeName);
             button.setAttribute("role", "button");
-            button.setAttribute("aria-pressed", Boolean.toString(filter == mode));
+            button.setAttribute("aria-pressed", Boolean.toString(selected));
             button.addEventListener("click", event -> {
                 if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) changeFilter.accept(mode);
             });
@@ -46,23 +88,44 @@ public final class QuestLogView {
             append(document, list, "empty-row", Component.translatable("ui.portholequest.empty_list").getString(), 0);
             return List.of();
         }
+        Map<Long, String> chapterCounts = Config.SHOW_CHAPTER_PROGRESS.get() ? chapterCounts(snapshot) : Map.of();
         for (var group : groups) {
             for (var chapter : group.chapters()) {
                 boolean open = expanded.getOrDefault(chapter.id(), defaultExpanded);
-                Element chapterRow = append(document, list, "chapter-row", "", chapter.id());
+                Element block = append(document, list, "chapter-block", "", chapter.id());
+                Element chapterRow = append(document, block, "chapter-row", "", chapter.id());
                 chapterRow.setAttribute("data-chapter-id", Long.toUnsignedString(chapter.id(), 16));
                 chapterRow.setAttribute("aria-expanded", Boolean.toString(open));
-                append(document, chapterRow, "row-marker expand-marker", open ? "-" : "+", 0);
-                append(document, chapterRow, "chapter-title", chapter.title(), 0);
-                if (detail.kind() == ScreenViewState.Kind.CHAPTER && detail.chapterId() == chapter.id()) {
-                    append(document, chapterRow, "detail-context", "", 0);
+                append(document, chapterRow, "list-sprite " + (open ? "chapter-open" : "chapter-closed"), "", 0);
+                String count = chapterCounts.get(chapter.id());
+                int countWidth = count == null ? 0 : font.width(count);
+                int countLeft = COUNT_RIGHT - countWidth;
+                int chapterTitleWidth = countLeft - CHAPTER_TITLE_LEFT - (count == null ? 0 : 3);
+                var chapterTitle = wrapTitle(font, chapter.title(), chapterTitleWidth, CHAPTER_TITLE_MAX_LINES);
+                height(chapterRow, chapterTitle.height() + 2);
+                boolean selectedChapter = detail.kind() == ScreenViewState.Kind.CHAPTER && detail.chapterId() == chapter.id();
+                Element title = appendTitle(document, chapterRow, "left-chapter-title", font, chapterTitle, selectedChapter, false);
+                int leaderLine = count == null ? chapterTitle.lines().size() - 1 : 0;
+                int leaderLeft = CHAPTER_TITLE_LEFT + font.width(chapterTitle.lines().get(leaderLine)) + 3;
+                int leaderWidth = countLeft - leaderLeft - (count == null ? 0 : 3);
+                if (leaderWidth > 0) {
+                    Element leader = append(document, chapterRow, "chapter-leader list-dots", "", 0);
+                    leader.setInlineStyleProperty("left", leaderLeft + "px");
+                    int leaderTop = count == null ? CHAPTER_CENTERED_LEADER_TOP : CHAPTER_LEADER_TOP;
+                    leader.setInlineStyleProperty("top", (leaderTop + leaderLine * TITLE_LINE_HEIGHT) + "px");
+                    width(leader, leaderWidth);
                 }
+                if (count != null) {
+                    width(append(document, chapterRow, "chapter-count", count, 0), countWidth);
+                }
+                if (chapterTitle.clipped()) hoverTargets.add(new HoverTarget(null, chapter.title(), title));
                 chapterRow.addEventListener("click", event -> {
                     if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) clickChapter.accept(chapter.id());
                 });
                 if (!open) continue;
-                for (var entry : chapter.entries()) {
-                    Element row = append(document, list, "quest-row", "", entry.entryId());
+                for (int index = 0; index < chapter.entries().size(); index++) {
+                    var entry = chapter.entries().get(index);
+                    Element row = append(document, block, "quest-row", "", entry.entryId());
                     row.setAttribute("data-quest-id", Long.toUnsignedString(entry.questId(), 16));
                     row.setAttribute("data-chapter-id", Long.toUnsignedString(entry.chapterId(), 16));
                     String state = switch (entry.state()) {
@@ -72,16 +135,20 @@ public final class QuestLogView {
                         case LOCKED -> "locked";
                     };
                     row.setAttribute("data-state", state);
-                    String marker = switch (state) {
-                        case "reward" -> "!";
-                        case "complete" -> "*";
-                        case "available" -> ">";
-                        default -> "x";
-                    };
-                    append(document, row, "row-marker state-" + state, marker, 0);
-                    Element title = append(document, row, "quest-title", entry.title(), 0);
-                    hoverTargets.add(new HoverTarget(entry, title));
-                    if (detail.marks(entry)) append(document, row, "detail-context", "", 0);
+                    var questTitle = wrapTitle(font, entry.title(), QUEST_TITLE_WIDTH, QUEST_TITLE_MAX_LINES);
+                    int rowHeight = questTitle.height();
+                    height(row, rowHeight);
+                    boolean last = index + 1 == chapter.entries().size();
+                    append(document, row, "list-sprite " + (last ? "quest-branch-end" : "quest-branch"), "", 0);
+                    if (!last && rowHeight > TITLE_LINE_HEIGHT) {
+                        height(append(document, row, "quest-branch-stem", "", 0), rowHeight - TITLE_LINE_HEIGHT);
+                    }
+                    append(document, row, "list-sprite quest-status status-" + state, "", 0);
+                    boolean selected = detail.marks(entry);
+                    Element questLabel = appendTitle(document, row, "left-quest-title", font, questTitle,
+                            entry.pinned() || selected, entry.pinned() && !selected);
+                    hoverTargets.add(new HoverTarget(entry, entry.title(), questLabel));
+                    if (selected) append(document, row, "list-sprite current-entry", "", 0);
                     row.addEventListener("click", event -> {
                         if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) openQuest.accept(entry);
                     });
@@ -91,12 +158,162 @@ public final class QuestLogView {
         return List.copyOf(hoverTargets);
     }
 
-    public record HoverTarget(QuestLogSnapshot.Entry entry, Element title) {}
+    private static Map<Long, String> chapterCounts(QuestLogSnapshot snapshot) {
+        var counts = new HashMap<Long, String>();
+        for (var group : snapshot.groups()) {
+            for (var chapter : group.chapters()) {
+                long completed = chapter.entries().stream().filter(QuestLogSnapshot.Entry::completed).count();
+                counts.put(chapter.id(), completed + "/" + chapter.entries().size());
+            }
+        }
+        return counts;
+    }
+
+    private static WrappedTitle wrapTitle(Font font, String text, int maxWidth, int maxLines) {
+        int lineWidth = Math.max(1, maxWidth);
+        var split = font.getSplitter().splitLines(FormattedText.of(text), lineWidth, Style.EMPTY);
+        if (split.isEmpty()) return new WrappedTitle(List.of(""), false);
+
+        int visibleLines = Math.min(maxLines, split.size());
+        var lines = new ArrayList<String>(visibleLines);
+        for (int index = 0; index < visibleLines; index++) lines.add(split.get(index).getString());
+        boolean clipped = visibleLines < split.size();
+        if (clipped) {
+            int widthBeforeEllipsis = Math.max(0, lineWidth - font.width(ELLIPSIS));
+            lines.set(visibleLines - 1, font.plainSubstrByWidth(lines.getLast(), widthBeforeEllipsis).stripTrailing() + ELLIPSIS);
+        }
+        return new WrappedTitle(lines, clipped);
+    }
+
+    private static Element appendTitle(Document document, Element row, String cssClass, Font font, WrappedTitle title,
+                                       boolean highlighted, boolean trackedOnly) {
+        Element label = append(document, row, cssClass, "", 0);
+        int labelWidth = 0;
+        for (String line : title.lines()) {
+            int lineWidth = font.width(line);
+            labelWidth = Math.max(labelWidth, lineWidth);
+            Element lineBox = append(document, label, "list-title-line", "", 0);
+            if (lineWidth > 0 && highlighted) {
+                Element marker = append(document, lineBox, "list-title-highlight", "", 0);
+                tileStrip(document, marker, lineWidth + 4, trackedOnly ? 122 : 92, 0, HIGHLIGHT_WIDTH, HIGHLIGHT_CAP_WIDTH);
+            }
+            append(document, lineBox, "list-title-text", line, 0);
+        }
+        width(label, labelWidth);
+        height(label, title.height());
+        return label;
+    }
+
+    private record WrappedTitle(List<String> lines, boolean clipped) {
+        int height() {
+            return lines.size() * TITLE_LINE_HEIGHT;
+        }
+    }
+
+    static void appendButtonPlates(Document document, Element button, int width, int sourceX, int capWidth) {
+        width(button, width);
+        Element normal = append(document, button, "quest-button-plate quest-button-normal", "", 0);
+        tileStrip(document, normal, width, sourceX, 104, 20, capWidth);
+        Element hover = append(document, button, "quest-button-plate quest-button-hover", "", 0);
+        tileStrip(document, hover, width, sourceX, 117, 20, capWidth);
+    }
+
+    static void tileStrip(Document document, Element marker, int width, int sourceX, int sourceY,
+                          int sourceWidth, int sourceCapWidth) {
+        width(marker, width);
+        int capWidth = Math.min(sourceCapWidth, width / 2);
+        int middleEnd = width - capWidth;
+        int middleTileWidth = sourceWidth - 2 * sourceCapWidth;
+        // Use the atlas at 1x. Only the last middle tile may need cropping.
+        stripFragment(document, marker, 0, sourceX, sourceY, capWidth);
+        for (int x = capWidth; x < middleEnd; x += middleTileWidth) {
+            stripFragment(document, marker, x, sourceX + sourceCapWidth, sourceY, Math.min(middleTileWidth, middleEnd - x));
+        }
+        stripFragment(document, marker, middleEnd, sourceX + sourceWidth - capWidth, sourceY, capWidth);
+    }
+
+    private static void stripFragment(Document document, Element marker, int left, int sourceX, int sourceY, int width) {
+        Element fragment = append(document, marker, "list-sprite strip-fragment", "", 0);
+        fragment.setInlineStyleProperty("left", left + "px");
+        fragment.setInlineStyleProperty("background-position", -sourceX + "px " + -sourceY + "px");
+        width(fragment, width);
+    }
+
+    private static String shorten(Font font, String title, int maxWidth, Style style) {
+        var splitter = font.getSplitter();
+        if (splitter.stringWidth(FormattedText.of(title, style)) <= maxWidth) return title;
+        int budget = maxWidth - Mth.ceil(splitter.stringWidth(FormattedText.of(ELLIPSIS, style)));
+        return budget <= 0 ? splitter.plainHeadByWidth(title, Math.max(0, maxWidth), style)
+                : splitter.plainHeadByWidth(title, budget, style) + ELLIPSIS;
+    }
+
+    private static void width(Element element, int width) {
+        element.setInlineStyleProperty("width", Math.max(0, width) + "px");
+    }
+
+    private static void height(Element element, int height) {
+        element.setInlineStyleProperty("height", height + "px");
+    }
+
+    /** Paint the list scrollbar above AUI, whose scroll model still handles wheel and drag input. */
+    public static void drawScrollbar(GuiGraphics graphics, Document document, int frameLeft, int frameTop) {
+        Element list = require(document, "#list-entries");
+        if (!list.hasVerticalScrollRange()) return;
+
+        var bounds = list.getBoundingClientRect();
+        var viewport = document.getViewport();
+        double viewHeight = list.getClientHeight();
+        double scrollRange = list.scrollHeight - viewHeight;
+        if (scrollRange <= 0) return;
+
+        // Match AUI's inset and minimum thumb length, then snap the art to document pixels.
+        double inset = SCROLLBAR_WIDTH / 6.0;
+        int trackX = (int) Math.round(bounds.right - SCROLLBAR_WIDTH - inset);
+        int trackTop = (int) Math.round(bounds.top + inset);
+        int trackBottom = (int) Math.round(bounds.bottom - inset);
+        int trackHeight = trackBottom - trackTop;
+        if (trackHeight < 3) return;
+        double trackLength = viewHeight - 2 * inset;
+        double minThumbLength = 10 / viewport.scissorScale();
+        double thumbLength = Math.min(trackLength, Math.max(minThumbLength, trackLength * viewHeight / list.scrollHeight));
+        int thumbHeight = Mth.clamp((int) Math.round(thumbLength), 3, trackHeight);
+        double progress = Mth.clamp(list.getScrollTop() / scrollRange, 0, 1);
+        int thumbTop = trackTop + (int) Math.round(progress * (trackHeight - thumbHeight));
+
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(frameLeft, frameTop, 300);
+            pose.scale(viewport.renderScale(), viewport.renderScale(), 1);
+            var matrix = pose.last().pose();
+            var dots = graphics.bufferSource().getBuffer(RenderType.gui());
+            int dotX = trackX + 1;
+            int dotColor = 0xffc8b692;
+            for (int y = trackTop; y < trackBottom; y += 2) {
+                if (y >= thumbTop && y < thumbTop + thumbHeight) continue;
+                dots.addVertex(matrix, dotX, y, 0).setColor(dotColor);
+                dots.addVertex(matrix, dotX, y + 1, 0).setColor(dotColor);
+                dots.addVertex(matrix, dotX + 1, y + 1, 0).setColor(dotColor);
+                dots.addVertex(matrix, dotX + 1, y, 0).setColor(dotColor);
+            }
+            graphics.bufferSource().endBatch(RenderType.gui());
+            // The middle atlas row repeats while the one-pixel caps keep their original size.
+            graphics.blit(ATLAS, trackX, thumbTop, SCROLLBAR_WIDTH, 1, 36, 42, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
+            graphics.blit(ATLAS, trackX, thumbTop + 1, SCROLLBAR_WIDTH, thumbHeight - 2,
+                    36, 43, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
+            graphics.blit(ATLAS, trackX, thumbTop + thumbHeight - 1, SCROLLBAR_WIDTH, 1,
+                    36, 49, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
+        } finally {
+            pose.popPose();
+        }
+    }
+
+    public record HoverTarget(QuestLogSnapshot.Entry entry, String fullTitle, Element title) {}
 
     /** Visual bounds include scroll offsets; intersect with the list viewport before showing native Tooltip. */
-    public static QuestLogSnapshot.Entry tooltipAt(Document document, List<HoverTarget> targets, double x, double y) {
+    public static HoverTarget tooltipAt(Document document, List<HoverTarget> targets, double x, double y) {
         if (!contains(require(document, "#list-entries").getBoundingClientRect(), x, y)) return null;
-        for (var target : targets) if (contains(target.title().getBoundingClientRect(), x, y)) return target.entry();
+        for (var target : targets) if (contains(target.title().getBoundingClientRect(), x, y)) return target;
         return null;
     }
 

@@ -9,6 +9,7 @@ public final class Config {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.EnumValue<ListFilter> DEFAULT_LIST_FILTER;
     public static final ModConfigSpec.BooleanValue DEFAULT_CHAPTER_EXPANDED;
+    public static final ModConfigSpec.BooleanValue SHOW_CHAPTER_PROGRESS;
     public static final ModConfigSpec.BooleanValue FLOWCHART_ENABLED;
     public static final ModConfigSpec.IntValue MAX_DETAIL_HISTORY;
     public static final ModConfigSpec.IntValue DESCRIPTION_PREVIEW_LINES;
@@ -29,6 +30,8 @@ public final class Config {
                 .defineEnum("defaultListFilter", ListFilter.ACTIVE);
         DEFAULT_CHAPTER_EXPANDED = builder.comment("Initial expansion for chapters without a cached state.")
                 .define("defaultChapterExpanded", true);
+        SHOW_CHAPTER_PROGRESS = builder.comment("Show completed and total quest counts beside chapter titles on the left page.")
+                .define("showChapterProgress", false);
         FLOWCHART_ENABLED = builder.comment("Allow the quest flowchart preview. Set false to hide its button and disable its shortcut.",
                         "Modpack authors can disable dependency previews to preserve discovery. This is a client setting, not a server-enforced lock.")
                 .define("flowchartEnabled", true);

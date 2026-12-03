@@ -130,8 +130,10 @@ public final class FtbqBridge {
                 }
             }
             if (!chapters.isEmpty()) {
-                groups.add(new QuestLogSnapshot.Group(group.id,
-                        group.getTitle().getString(), fileOrder, chapters));
+                Component title = group.isDefaultGroup()
+                        ? Component.translatable("ui.portholequest.group.general")
+                        : group.getTitle();
+                groups.add(new QuestLogSnapshot.Group(group.id, title.getString(), fileOrder, chapters));
             }
         }
         return QuestLogReadResult.ready(new QuestLogSnapshot(fileGeneration, data.getTeamId(), file.isPauseGame(), groups,
@@ -196,7 +198,7 @@ public final class FtbqBridge {
         for (Task task : quest.getTasks()) {
             boolean completed = data.isCompleted(task);
             String typeTitle = task.getType().getDisplayName().getString();
-            String title = task.getAltTitle().getString();
+            String title = task.getTitle().getString();
             if (title.isBlank()) title = typeTitle;
             boolean canSubmit = task.isValid() && data.canStartTasks(quest) && !completed;
             if (task instanceof ItemTask itemTask && itemTask.isTaskScreenOnly()) canSubmit = false;
@@ -223,7 +225,8 @@ public final class FtbqBridge {
             String title = reward.getAltTitle().getString();
             if (title.isBlank()) title = typeTitle;
             rewards.add(new QuestLogSnapshot.RewardDetail(reward.id, reward.getType().getTypeId().toString(),
-                    typeTitle, title, reward.getAltIcon().getJson().toString(), state, autoClaim.name()));
+                    typeTitle, title, reward.getAltIcon().getJson().toString(), state, autoClaim.name(),
+                    reward.getButtonText()));
         }
         return new QuestLogSnapshot.QuestDetail(descriptionLines, hideText, complexDescription, paginated,
                 description, tasks, rewards);

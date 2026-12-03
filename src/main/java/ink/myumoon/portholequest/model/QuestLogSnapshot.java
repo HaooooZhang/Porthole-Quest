@@ -183,7 +183,7 @@ public record QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGa
     }
 
     public record RewardDetail(long id, String typeId, String typeTitle, String title, String iconJson,
-                               RewardState state, String autoClaim) {
+                               RewardState state, String autoClaim, String buttonText) {
         public RewardDetail {
             Objects.requireNonNull(typeId);
             Objects.requireNonNull(typeTitle);
@@ -191,6 +191,7 @@ public record QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGa
             Objects.requireNonNull(iconJson);
             Objects.requireNonNull(state);
             Objects.requireNonNull(autoClaim);
+            Objects.requireNonNull(buttonText);
         }
 
         public boolean automatic() {
