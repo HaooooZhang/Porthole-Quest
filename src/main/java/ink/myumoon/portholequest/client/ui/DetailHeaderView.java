@@ -28,9 +28,9 @@ public final class DetailHeaderView {
     private static final int CENTERED_SUBTITLE_TOP = 51;
     private static final int CENTERED_SUBTITLE_WIDTH = 176;
     private static final int STAMP_RIGHT_INSET = 12;
-    private static final int QUEST_ACTION_WIDTH = 79;
-    private static final int QUEST_ACTION_LABEL_LEFT = 11;
-    private static final int QUEST_ACTION_KEY_RESERVATION = 4;
+    private static final int ACTION_WIDTH = 79;
+    private static final int ACTION_LABEL_LEFT = 11;
+    private static final int ACTION_KEY_RESERVATION = 4;
     private final String title;
     private final boolean leftAlignedTitle;
     private final PreparedIcon icon;
@@ -44,6 +44,23 @@ public final class DetailHeaderView {
     private final int textureWidth;
     private final int textureHeight;
     private final int bookTitleColor;
+
+    private enum StatusStamp {
+        LOCKED("flowchart.state.locked", "neutral", 138),
+        NOT_STARTED("chapter_state.not_started", "neutral", 138),
+        ACTIVE("chapter_state.started", "active", 102),
+        COMPLETED("chapter_state.completed", "complete", 120);
+
+        private final String translationKey;
+        private final String style;
+        private final int sourceX;
+
+        StatusStamp(String translationKey, String style, int sourceX) {
+            this.translationKey = translationKey;
+            this.style = style;
+            this.sourceX = sourceX;
+        }
+    }
 
     private DetailHeaderView(String title, String iconJson, Element iconAnchor, Element titleAnchor, long openedAt,
                              boolean leftAlignedTitle,
@@ -66,7 +83,7 @@ public final class DetailHeaderView {
     }
 
     public static DetailHeaderView bind(Document document, QuestLogSnapshot snapshot, ScreenViewState state,
-                                        long openedAt, Config.QuestDetailHeaderLayout questHeaderLayout,
+                                        long openedAt, Config.DetailHeaderLayout headerLayout,
                                         BooleanSupplier currentBinding, Runnable openFlowchart,
                                         Consumer<QuestAction> actionHandler, Predicate<QuestAction> isPending) {
         Element panel = document.querySelector("#detail-panel");
@@ -104,42 +121,40 @@ public final class DetailHeaderView {
                 questState = entry.state();
             }
         }
-        boolean quest = state.kind() == ScreenViewState.Kind.QUEST;
-        boolean leftStacked = quest && questHeaderLayout == Config.QuestDetailHeaderLayout.LEFT_STACKED;
+        boolean leftStacked = headerLayout == Config.DetailHeaderLayout.LEFT_STACKED;
         String iconJson;
-        String subtitle;
-        String status = "";
+        String subtitle = "";
+        StatusStamp status;
         if (state.kind() == ScreenViewState.Kind.CHAPTER) {
             var header = snapshot.chapterHeaders().get(state.chapterId());
             iconJson = header.iconJson();
-            subtitle = header.subtitle();
-            status = Component.translatable("ui.portholequest.chapter_state."
-                    + (header.completed() ? "completed" : header.started() ? "started" : "not_started")).getString();
+            status = header.completed() ? StatusStamp.COMPLETED
+                    : header.started() ? StatusStamp.ACTIVE : StatusStamp.NOT_STARTED;
         } else {
             var header = snapshot.questHeaders().get(state.questId());
             iconJson = header.iconJson();
             subtitle = header.subtitle();
+            status = switch (questState) {
+                case LOCKED -> StatusStamp.LOCKED;
+                case AVAILABLE, STARTED -> StatusStamp.ACTIVE;
+                case COMPLETED, REWARD -> StatusStamp.COMPLETED;
+                case null -> null;
+            };
         }
         Element header = append(document, panel, "detail-header", "");
-        if (quest) {
-            String cssClass = "quest-detail-header";
-            if (leftStacked) cssClass += subtitle.isBlank() ? " left-stacked without-subtitle" : " left-stacked";
-            header.setAttribute("class", cssClass);
-            appendClass(document, header, "list-sprite quest-icon-frame", "");
-        }
+        String cssClass = "detail-page-header";
+        if (leftStacked) cssClass += subtitle.isBlank() ? " left-stacked without-subtitle" : " left-stacked";
+        header.setAttribute("class", cssClass);
+        appendClass(document, header, "list-sprite detail-icon-frame", "");
         Element iconAnchor = append(document, header, "detail-icon", "");
         Element titleAnchor = append(document, header, "detail-title", "");
         titleAnchor.setAttribute("data-title", title);
-        if (quest) {
-            appendClass(document, header, "list-sprite quest-title-divider", "");
-            int titleRight = STAMP_RIGHT_INSET;
-            if (questState != null) {
-                titleRight += appendQuestStatus(document, header, Minecraft.getInstance().font, questState) + 6;
-            }
-            if (leftStacked) titleAnchor.setInlineStyleProperty("right", titleRight + "px");
-        }
+        appendClass(document, header, "list-sprite detail-title-divider", "");
+        int titleRight = STAMP_RIGHT_INSET;
+        if (status != null) titleRight += appendStatusStamp(document, header, status) + 6;
+        if (leftStacked) titleAnchor.setInlineStyleProperty("right", titleRight + "px");
         int subtitleLines = 0;
-        if (quest && !subtitle.isBlank()) {
+        if (!subtitle.isBlank()) {
             // The line under the ornament displays the quest author's subtitle.
             Element subtitleElement = append(document, header, "detail-subtitle", "");
             int subtitleWidth = leftStacked ? STACKED_SUBTITLE_WIDTH : CENTERED_SUBTITLE_WIDTH;
@@ -156,26 +171,10 @@ public final class DetailHeaderView {
                     subtitleLines++;
                 }
             }
-        } else if (!subtitle.isBlank()) {
-            Element subtitleElement = append(document, header, "detail-subtitle", "");
-            String[] lines = subtitle.split("\\R", -1);
-            Font font = Minecraft.getInstance().font;
-            for (String line : lines) {
-                Element lineElement = document.createElement("div");
-                lineElement.setAttribute("class", "detail-subtitle-line");
-                lineElement.setTextContent(line);
-                subtitleElement.appendChild(lineElement);
-                subtitleLines += Math.max(1, font.split(Component.literal(line), 176).size());
-            }
         }
-        if (!status.isBlank()) append(document, header, "detail-status", status);
-        int centeredHeight = CENTERED_SUBTITLE_TOP + subtitleLines * 9;
-        int headerHeight = Math.clamp(centeredHeight, 64, 160);
-        if (quest) {
-            headerHeight = leftStacked
-                    ? Math.clamp(STACKED_SUBTITLE_TOP + subtitleLines * 9 + 4, 40, 142)
-                    : Math.min(centeredHeight, 142);
-        }
+        int headerHeight = leftStacked
+                ? Math.clamp(STACKED_SUBTITLE_TOP + subtitleLines * 9 + 4, 40, 142)
+                : Math.min(CENTERED_SUBTITLE_TOP + subtitleLines * 9, 142);
         header.setInlineStyleProperty("height", headerHeight + "px");
         panel.setAttribute("data-detail-header-height", Integer.toString(headerHeight));
         appendActionFooter(document, panel, snapshot, state, currentBinding, openFlowchart, actionHandler, isPending);
@@ -183,28 +182,13 @@ public final class DetailHeaderView {
                 null, null, 0, 0, 0, 0);
     }
 
-    private static int appendQuestStatus(Document document, Element header, Font font, QuestLogSnapshot.QuestState state) {
-        String key = switch (state) {
-            case LOCKED -> "flowchart.state.locked";
-            case AVAILABLE, STARTED -> "chapter_state.started";
-            case COMPLETED, REWARD -> "chapter_state.completed";
-        };
-        String style = switch (state) {
-            case LOCKED -> "neutral";
-            case AVAILABLE, STARTED -> "active";
-            case COMPLETED, REWARD -> "complete";
-        };
-        int sourceX = switch (state) {
-            case LOCKED -> 138;
-            case AVAILABLE, STARTED -> 102;
-            case COMPLETED, REWARD -> 120;
-        };
-        String text = Component.translatable("ui.portholequest." + key).getString();
-        int width = Math.clamp(font.width(text) + 8, 30, 76);
-        Element stamp = appendClass(document, header, "quest-status-stamp quest-status-" + style, "");
+    private static int appendStatusStamp(Document document, Element header, StatusStamp status) {
+        String text = Component.translatable("ui.portholequest." + status.translationKey).getString();
+        int width = Math.clamp(Minecraft.getInstance().font.width(text) + 8, 30, 76);
+        Element stamp = appendClass(document, header, "detail-status-stamp detail-status-" + status.style, "");
         stamp.setInlineStyleProperty("right", STAMP_RIGHT_INSET + "px");
-        QuestLogView.tileStrip(document, stamp, width, sourceX, 68, 12, 3);
-        appendClass(document, stamp, "quest-status-stamp-text", text);
+        QuestLogView.tileStrip(document, stamp, width, status.sourceX, 68, 12, 3);
+        appendClass(document, stamp, "detail-status-stamp-text", text);
         return width;
     }
 
@@ -212,38 +196,33 @@ public final class DetailHeaderView {
                                            ScreenViewState state,
                                            BooleanSupplier currentBinding, Runnable openFlowchart,
                                            Consumer<QuestAction> actionHandler, Predicate<QuestAction> isPending) {
+        boolean quest = state.kind() == ScreenViewState.Kind.QUEST;
+        boolean flowchartEnabled = Config.FLOWCHART_ENABLED.get();
+        if (!quest && !flowchartEnabled) return;
         Element footer = append(document, panel, "detail-footer", "");
-        Element track = appendClass(document, footer, "detail-action-button detail-action-track", "");
-        track.setAttribute("data-action", "track");
-        if (state.kind() == ScreenViewState.Kind.QUEST) {
-            footer.setAttribute("class", "quest-detail-footer");
-            QuestLogView.appendButtonPlates(document, track, QUEST_ACTION_WIDTH, 1, 2);
+        if (quest) {
+            Element track = appendClass(document, footer, "detail-action-button detail-action-track", "");
+            track.setAttribute("data-action", "track");
+            QuestLogView.appendButtonPlates(document, track, ACTION_WIDTH, 1, 2);
             appendClass(document, track, "list-sprite quest-track-mark", "");
             QuestAction action = new QuestAction(QuestAction.Type.TOGGLE_TRACKING, state.questId());
             boolean waiting = isPending.test(action);
             boolean tracked = snapshot.graphQuests().stream()
-                    .anyMatch(quest -> quest.questId() == state.questId() && quest.pinned());
+                    .anyMatch(entry -> entry.questId() == state.questId() && entry.pinned());
             track.setAttribute("aria-disabled", Boolean.toString(waiting));
-            appendQuestActionText(document, track, PortholeKeyMappings.trackLabel(tracked, false), PortholeKeyMappings.TRACK);
+            appendActionText(document, track, PortholeKeyMappings.trackLabel(tracked, false), PortholeKeyMappings.TRACK);
             track.addEventListener("click", event -> {
                 if (currentBinding.getAsBoolean() && !isPending.test(action)
                         && event instanceof com.sighs.apricityui.event.MouseEvent mouse && mouse.button == 0) {
                     actionHandler.accept(action);
                 }
             });
-        } else {
-            track.setAttribute("aria-disabled", "true");
-            appendClass(document, track, "detail-action-label", PortholeKeyMappings.trackLabel(false, true).getString());
         }
-        if (!Config.FLOWCHART_ENABLED.get()) return;
+        if (!flowchartEnabled) return;
         Element flowchart = appendClass(document, footer, "detail-action-button detail-action-flowchart", "");
-        if (state.kind() == ScreenViewState.Kind.QUEST) {
-            QuestLogView.appendButtonPlates(document, flowchart, QUEST_ACTION_WIDTH, 1, 2);
-            appendClass(document, flowchart, "list-sprite quest-flowchart-mark", "");
-            appendQuestActionText(document, flowchart, PortholeKeyMappings.flowchartLabel(false), PortholeKeyMappings.FLOWCHART);
-        } else {
-            appendClass(document, flowchart, "detail-action-label", PortholeKeyMappings.flowchartLabel(true).getString());
-        }
+        QuestLogView.appendButtonPlates(document, flowchart, ACTION_WIDTH, 1, 2);
+        appendClass(document, flowchart, "list-sprite detail-flowchart-mark", "");
+        appendActionText(document, flowchart, PortholeKeyMappings.flowchartLabel(false), PortholeKeyMappings.FLOWCHART);
         flowchart.setAttribute("aria-disabled", "false");
         flowchart.setAttribute("data-action", "flowchart");
         flowchart.addEventListener("click", event -> {
@@ -254,7 +233,7 @@ public final class DetailHeaderView {
         });
     }
 
-    private static void appendQuestActionText(Document document, Element button, Component label, KeyMapping mapping) {
+    private static void appendActionText(Document document, Element button, Component label, KeyMapping mapping) {
         Element labelElement = appendClass(document, button, "detail-action-label", label.getString());
         if (!mapping.isUnbound()) {
             String binding = mapping.getTranslatedKeyMessage().getString();
@@ -263,7 +242,7 @@ public final class DetailHeaderView {
             int labelWidth = Math.max(font.width(label), mapping == PortholeKeyMappings.TRACK
                     ? Math.max(font.width(PortholeKeyMappings.trackLabel(true, false)),
                                font.width(PortholeKeyMappings.trackLabel(false, false))) : 0);
-            int keyWidth = QUEST_ACTION_WIDTH - QUEST_ACTION_LABEL_LEFT - QUEST_ACTION_KEY_RESERVATION - labelWidth;
+            int keyWidth = ACTION_WIDTH - ACTION_LABEL_LEFT - ACTION_KEY_RESERVATION - labelWidth;
             if (font.width(key) > keyWidth) key = binding;
             if (font.width(key) > keyWidth) {
                 int ellipsisWidth = font.width("…");
@@ -273,7 +252,7 @@ public final class DetailHeaderView {
             int renderedKeyWidth = font.width(key);
             Element keyElement = appendClass(document, button, "detail-action-key", key);
             keyElement.setInlineStyleProperty("width", (renderedKeyWidth + 1) + "px");
-            labelElement.setInlineStyleProperty("right", (renderedKeyWidth + QUEST_ACTION_KEY_RESERVATION) + "px");
+            labelElement.setInlineStyleProperty("right", (renderedKeyWidth + ACTION_KEY_RESERVATION) + "px");
         }
     }
 

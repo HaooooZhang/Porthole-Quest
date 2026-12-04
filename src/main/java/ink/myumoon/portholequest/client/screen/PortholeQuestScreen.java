@@ -109,7 +109,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private final ScreenStateHistory detailHistory;
     private DetailHeaderView detailHeader;
     private boolean boundFlowchartEnabled;
-    private Config.QuestDetailHeaderLayout boundQuestDetailHeaderLayout;
+    private boolean boundChapterDetailProgress;
+    private Config.DetailHeaderLayout boundDetailHeaderLayout;
     private InputConstants.Key boundFlowchartKey;
     private KeyModifier boundFlowchartModifier;
     private InputConstants.Key boundTrackKey;
@@ -442,10 +443,12 @@ public final class PortholeQuestScreen extends ApricityScreen {
                     detailHeader.draw(graphics, font, frameLeft, frameTop, viewport.renderScale(), Util.getMillis());
                 }
                 if (document == boundDocument && document.isCurrentGeneration(boundGeneration) && !detailDirty
-                        && questDetail != null) {
-                    QuestDetailView.HitResult detailHover = resolveQuestDetailHover(mouseX, mouseY);
-                    questDetail.setHoveredDescriptionStyle(detailHover.style());
-                    questDetail.draw(graphics, frameLeft, frameTop, viewport.renderScale());
+                        && detail.kind() != ScreenViewState.Kind.BLANK) {
+                    if (questDetail != null) {
+                        QuestDetailView.HitResult detailHover = resolveQuestDetailHover(mouseX, mouseY);
+                        questDetail.setHoveredDescriptionStyle(detailHover.style());
+                        questDetail.draw(graphics, frameLeft, frameTop, viewport.renderScale());
+                    }
                     QuestLogView.drawScrollbar(graphics, document, "#detail-content", frameLeft, frameTop);
                 }
             }
@@ -699,13 +702,15 @@ public final class PortholeQuestScreen extends ApricityScreen {
         boolean flowchartEnabled = Config.FLOWCHART_ENABLED.get();
         if (!flowchartEnabled) flowchartDialog = null;
         if (flowchartEnabled != boundFlowchartEnabled) detailDirty = true;
+        if (detail.kind() == ScreenViewState.Kind.CHAPTER
+                && Config.SHOW_CHAPTER_DETAIL_PROGRESS.get() != boundChapterDetailProgress) chapterDetailDirty = true;
         if (canOpenFlowchart()
                 && (!PortholeKeyMappings.FLOWCHART.getKey().equals(boundFlowchartKey)
                 || PortholeKeyMappings.FLOWCHART.getKeyModifier() != boundFlowchartModifier)) detailDirty = true;
         if (detail.kind() == ScreenViewState.Kind.QUEST
                 && (!PortholeKeyMappings.TRACK.getKey().equals(boundTrackKey)
-                || PortholeKeyMappings.TRACK.getKeyModifier() != boundTrackModifier
-                || Config.QUEST_DETAIL_HEADER_LAYOUT.get() != boundQuestDetailHeaderLayout)) detailDirty = true;
+                || PortholeKeyMappings.TRACK.getKeyModifier() != boundTrackModifier)) detailDirty = true;
+        if (detailHeaderLayout() != boundDetailHeaderLayout) detailDirty = true;
         captureListScroll();
         captureDetailScroll();
         refreshTabs();
@@ -878,6 +883,14 @@ public final class PortholeQuestScreen extends ApricityScreen {
         return true;
     }
 
+    private Config.DetailHeaderLayout detailHeaderLayout() {
+        return switch (detail.kind()) {
+            case QUEST -> Config.QUEST_DETAIL_HEADER_LAYOUT.get();
+            case CHAPTER -> Config.CHAPTER_DETAIL_HEADER_LAYOUT.get();
+            case BLANK -> null;
+        };
+    }
+
     private void bindCurrentDocument() {
         Document document = getLinkedDocument();
         if (document == null || document.isDisposed()) throw new IllegalStateException("Journal document is unavailable");
@@ -912,12 +925,12 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 this::changeFilter, this::clickChapter, this::openQuest, detail);
         if (rebindDetail) {
             boundFlowchartEnabled = Config.FLOWCHART_ENABLED.get();
-            boundQuestDetailHeaderLayout = Config.QUEST_DETAIL_HEADER_LAYOUT.get();
+            boundDetailHeaderLayout = detailHeaderLayout();
             boundFlowchartKey = PortholeKeyMappings.FLOWCHART.getKey();
             boundFlowchartModifier = PortholeKeyMappings.FLOWCHART.getKeyModifier();
             boundTrackKey = PortholeKeyMappings.TRACK.getKey();
             boundTrackModifier = PortholeKeyMappings.TRACK.getKeyModifier();
-            detailHeader = DetailHeaderView.bind(document, snapshot, detail, detailOpenedAt, boundQuestDetailHeaderLayout,
+            detailHeader = DetailHeaderView.bind(document, snapshot, detail, detailOpenedAt, boundDetailHeaderLayout,
                     () -> getLinkedDocument() == document && document.isCurrentGeneration(generation)
                             && detail.kind() != ScreenViewState.Kind.BLANK,
                     this::openFlowchart, actionHandler, action -> pendingActions.contains(action));
@@ -930,7 +943,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
                     actionHandler, action -> pendingActions.contains(action),
                     descriptionExpanded);
         } else if (detail.kind() == ScreenViewState.Kind.CHAPTER && (rebindDetail || chapterDetailDirty)) {
-            ChapterDetailView.bind(document, snapshot, filter, detail,
+            boundChapterDetailProgress = Config.SHOW_CHAPTER_DETAIL_PROGRESS.get();
+            ChapterDetailView.bind(document, snapshot, filter, detail, boundChapterDetailProgress,
                     () -> getLinkedDocument() == document && document.isCurrentGeneration(generation),
                     this::openQuest);
         }

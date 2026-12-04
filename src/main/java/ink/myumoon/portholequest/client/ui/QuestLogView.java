@@ -85,7 +85,8 @@ public final class QuestLogView {
         }
 
         if (groups.isEmpty()) {
-            append(document, list, "empty-row", Component.translatable("ui.portholequest.empty_list").getString(), 0);
+            Element empty = append(document, list, "empty-row", "", 0);
+            append(document, empty, "empty-row-label", Component.translatable("ui.portholequest.list_no_quests").getString(), 0);
             return List.of();
         }
         Map<Long, String> chapterCounts = Config.SHOW_CHAPTER_PROGRESS.get() ? chapterCounts(snapshot) : Map.of();
@@ -128,12 +129,7 @@ public final class QuestLogView {
                     Element row = append(document, block, "quest-row", "", entry.entryId());
                     row.setAttribute("data-quest-id", Long.toUnsignedString(entry.questId(), 16));
                     row.setAttribute("data-chapter-id", Long.toUnsignedString(entry.chapterId(), 16));
-                    String state = switch (entry.state()) {
-                        case REWARD -> "reward";
-                        case COMPLETED -> "complete";
-                        case STARTED, AVAILABLE -> "available";
-                        case LOCKED -> "locked";
-                    };
+                    String state = statusClass(entry.state());
                     row.setAttribute("data-state", state);
                     var questTitle = wrapTitle(font, entry.title(), QUEST_TITLE_WIDTH, QUEST_TITLE_MAX_LINES);
                     int rowHeight = questTitle.height();
@@ -158,15 +154,28 @@ public final class QuestLogView {
         return List.copyOf(hoverTargets);
     }
 
+    static String statusClass(QuestLogSnapshot.QuestState state) {
+        return switch (state) {
+            case REWARD -> "reward";
+            case COMPLETED -> "complete";
+            case STARTED, AVAILABLE -> "available";
+            case LOCKED -> "locked";
+        };
+    }
+
     private static Map<Long, String> chapterCounts(QuestLogSnapshot snapshot) {
         var counts = new HashMap<Long, String>();
         for (var group : snapshot.groups()) {
             for (var chapter : group.chapters()) {
-                long completed = chapter.entries().stream().filter(QuestLogSnapshot.Entry::completed).count();
-                counts.put(chapter.id(), completed + "/" + chapter.entries().size());
+                counts.put(chapter.id(), chapterProgress(chapter));
             }
         }
         return counts;
+    }
+
+    static String chapterProgress(QuestLogSnapshot.Chapter chapter) {
+        long completed = chapter.entries().stream().filter(QuestLogSnapshot.Entry::completed).count();
+        return completed + "/" + chapter.entries().size();
     }
 
     private static WrappedTitle wrapTitle(Font font, String text, int maxWidth, int maxLines) {

@@ -6,6 +6,7 @@ import com.sighs.apricityui.init.Element;
 import ink.myumoon.portholequest.client.screen.ScreenViewState;
 import ink.myumoon.portholequest.model.ListFilter;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
+import net.minecraft.network.chat.Component;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -16,7 +17,7 @@ public final class ChapterDetailView {
     private ChapterDetailView() {}
 
     public static void bind(Document document, QuestLogSnapshot snapshot, ListFilter filter,
-                            ScreenViewState state, BooleanSupplier currentBinding,
+                            ScreenViewState state, boolean showProgress, BooleanSupplier currentBinding,
                             Consumer<QuestLogSnapshot.Entry> openQuest) {
         Element panel = require(document, "#detail-panel");
         if (state.kind() != ScreenViewState.Kind.CHAPTER) return;
@@ -32,35 +33,39 @@ public final class ChapterDetailView {
                 // Keep the CSS fallback when an older document has no header measurement.
             }
             content.setInlineStyleProperty("top", headerHeight + "px");
-            content.setInlineStyleProperty("height", Math.max(0, 176 - headerHeight) + "px");
+            // Leave room for the metal return corner when there is no footer.
+            int contentBottom = panel.querySelector("#detail-footer") == null ? 188 : 176;
+            content.setInlineStyleProperty("height", Math.max(0, contentBottom - headerHeight) + "px");
             // AUI may replace a generic element with its registered DIV implementation;
             // all subsequent children and listeners must target the attached node.
             content = panel.appendChild(content);
         }
         content.replaceChildren();
 
-        QuestLogSnapshot.Chapter chapter = findChapter(filter.project(snapshot), state.chapterId());
-        if (chapter == null || chapter.entries().isEmpty()) {
-            append(document, content, "detail-empty", "暂无可见任务", 0);
+        String description = snapshot.chapterHeaders().get(state.chapterId()).subtitle();
+        if (!description.isBlank()) append(document, content, "chapter-detail-description", description, 0);
+
+        QuestLogSnapshot.Chapter chapter = findChapter(snapshot.groups(), state.chapterId());
+        List<QuestLogSnapshot.Entry> entries = chapter == null ? List.of()
+                : chapter.entries().stream().filter(filter::includes).toList();
+        if (chapter != null && (showProgress || !entries.isEmpty())) {
+            Element heading = append(document, content, "quest-section-heading", "", 0);
+            append(document, heading, "quest-section-name", Component.translatable("ui.portholequest.chapter_quests").getString(), 0);
+            append(document, heading, "quest-section-dots list-dots", "", 0);
+            if (showProgress) append(document, heading, "quest-section-count", QuestLogView.chapterProgress(chapter), 0);
+        }
+        if (entries.isEmpty()) {
+            append(document, content, "detail-empty", Component.translatable("ui.portholequest.empty_list").getString(), 0);
             return;
         }
-        for (var entry : chapter.entries()) {
-            String stateName = switch (entry.state()) {
-                case REWARD -> "reward";
-                case COMPLETED -> "complete";
-                case STARTED, AVAILABLE -> "available";
-                case LOCKED -> "locked";
-            };
-            String marker = switch (stateName) {
-                case "reward" -> "!";
-                case "complete" -> "*";
-                case "available" -> ">";
-                default -> "x";
-            };
+        for (int index = 0; index < entries.size(); index++) {
+            if (index > 0) append(document, content, "chapter-detail-divider list-dots", "", 0);
+            var entry = entries.get(index);
+            String stateName = QuestLogView.statusClass(entry.state());
             Element row = append(document, content, "chapter-detail-row", "", entry.entryId());
             row.setAttribute("data-quest-id", Long.toUnsignedString(entry.questId(), 16));
             row.setAttribute("data-state", stateName);
-            append(document, row, "row-marker state-" + stateName, marker, 0);
+            append(document, row, "list-sprite quest-status status-" + stateName, "", 0);
             append(document, row, "chapter-detail-title", entry.title(), 0);
             row.addEventListener("click", event -> {
                 if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) {
