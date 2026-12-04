@@ -28,6 +28,9 @@ public final class DetailHeaderView {
     private static final int CENTERED_SUBTITLE_TOP = 51;
     private static final int CENTERED_SUBTITLE_WIDTH = 176;
     private static final int STAMP_RIGHT_INSET = 12;
+    private static final int QUEST_ACTION_WIDTH = 79;
+    private static final int QUEST_ACTION_LABEL_LEFT = 11;
+    private static final int QUEST_ACTION_KEY_RESERVATION = 4;
     private final String title;
     private final boolean leftAlignedTitle;
     private final PreparedIcon icon;
@@ -184,8 +187,7 @@ public final class DetailHeaderView {
         String key = switch (state) {
             case LOCKED -> "flowchart.state.locked";
             case AVAILABLE, STARTED -> "chapter_state.started";
-            case COMPLETED -> "chapter_state.completed";
-            case REWARD -> "reward_can_claim";
+            case COMPLETED, REWARD -> "chapter_state.completed";
         };
         String style = switch (state) {
             case LOCKED -> "neutral";
@@ -215,7 +217,7 @@ public final class DetailHeaderView {
         track.setAttribute("data-action", "track");
         if (state.kind() == ScreenViewState.Kind.QUEST) {
             footer.setAttribute("class", "quest-detail-footer");
-            QuestLogView.appendButtonPlates(document, track, 79, 1, 2);
+            QuestLogView.appendButtonPlates(document, track, QUEST_ACTION_WIDTH, 1, 2);
             appendClass(document, track, "list-sprite quest-track-mark", "");
             QuestAction action = new QuestAction(QuestAction.Type.TOGGLE_TRACKING, state.questId());
             boolean waiting = isPending.test(action);
@@ -236,7 +238,7 @@ public final class DetailHeaderView {
         if (!Config.FLOWCHART_ENABLED.get()) return;
         Element flowchart = appendClass(document, footer, "detail-action-button detail-action-flowchart", "");
         if (state.kind() == ScreenViewState.Kind.QUEST) {
-            QuestLogView.appendButtonPlates(document, flowchart, 79, 1, 2);
+            QuestLogView.appendButtonPlates(document, flowchart, QUEST_ACTION_WIDTH, 1, 2);
             appendClass(document, flowchart, "list-sprite quest-flowchart-mark", "");
             appendQuestActionText(document, flowchart, PortholeKeyMappings.flowchartLabel(false), PortholeKeyMappings.FLOWCHART);
         } else {
@@ -261,14 +263,17 @@ public final class DetailHeaderView {
             int labelWidth = Math.max(font.width(label), mapping == PortholeKeyMappings.TRACK
                     ? Math.max(font.width(PortholeKeyMappings.trackLabel(true, false)),
                                font.width(PortholeKeyMappings.trackLabel(false, false))) : 0);
-            int keyWidth = Math.clamp(62 - labelWidth, 12, 35);
+            int keyWidth = QUEST_ACTION_WIDTH - QUEST_ACTION_LABEL_LEFT - QUEST_ACTION_KEY_RESERVATION - labelWidth;
+            if (font.width(key) > keyWidth) key = binding;
             if (font.width(key) > keyWidth) {
-                key = "[" + font.plainSubstrByWidth(binding, Math.max(0, keyWidth - font.width("[…]"))) + "…]";
+                int ellipsisWidth = font.width("…");
+                if (ellipsisWidth > keyWidth) return;
+                key = font.plainSubstrByWidth(binding, keyWidth - ellipsisWidth).stripTrailing() + "…";
             }
             int renderedKeyWidth = font.width(key);
             Element keyElement = appendClass(document, button, "detail-action-key", key);
             keyElement.setInlineStyleProperty("width", (renderedKeyWidth + 1) + "px");
-            labelElement.setInlineStyleProperty("right", (renderedKeyWidth + 5) + "px");
+            labelElement.setInlineStyleProperty("right", (renderedKeyWidth + QUEST_ACTION_KEY_RESERVATION) + "px");
         }
     }
 

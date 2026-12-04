@@ -189,10 +189,7 @@ public final class QuestDetailView {
                     if (!currentBinding.getAsBoolean() || !(event instanceof MouseEvent mouse) || mouse.button != 0) return;
                     if (!isPending.test(submit)) actionHandler.accept(submit);
                 });
-                tooltipTargets.add(new TooltipTarget(row, List.of(
-                        Component.literal(task.title()),
-                        Component.literal(task.typeTitle()).withStyle(net.minecraft.ChatFormatting.GRAY),
-                        Component.literal(progress).withStyle(net.minecraft.ChatFormatting.GRAY))));
+                tooltipTargets.add(new TooltipTarget(row, Component.literal(task.title())));
             }
         }
 
@@ -210,11 +207,6 @@ public final class QuestDetailView {
                 int badge = reward.state() == QuestLogSnapshot.RewardState.CLAIMED ? 14 : claimAllowed ? 27 : -1;
                 icons.add(new IconPlacement(reward.iconJson(), icon, badge, reward.buttonText()));
                 boolean waiting = claimAllowed && isPending.test(claim);
-                String rewardState = switch (reward.state()) {
-                    case CAN_CLAIM -> Component.translatable("ui.portholequest.reward_can_claim").getString();
-                    case CLAIMED -> Component.translatable("ui.portholequest.reward_claimed").getString();
-                    case CANT_CLAIM -> Component.translatable("ui.portholequest.reward_locked").getString();
-                };
                 card.setAttribute("aria-disabled", Boolean.toString(!claimAllowed || waiting));
                 if (claimAllowed) actionPlacements.put(claim,
                         card);
@@ -222,12 +214,7 @@ public final class QuestDetailView {
                     if (currentBinding.getAsBoolean() && !isPending.test(claim)
                             && event instanceof MouseEvent mouse && mouse.button == 0) actionHandler.accept(claim);
                 });
-                tooltipTargets.add(new TooltipTarget(card, List.of(
-                        Component.literal(reward.title()),
-                        Component.literal(reward.typeTitle()).withStyle(net.minecraft.ChatFormatting.GRAY),
-                        Component.literal(reward.automatic()
-                                ? Component.translatable("ui.portholequest.reward_automatic").getString() : rewardState)
-                                .withStyle(net.minecraft.ChatFormatting.GRAY))));
+                tooltipTargets.add(new TooltipTarget(card, Component.literal(reward.title())));
             }
         }
         return new QuestDetailView(icons, content, tooltipTargets, actionPlacements, descriptionText, descriptionContainer,
@@ -366,7 +353,7 @@ public final class QuestDetailView {
         }
         for (var target : tooltipTargets) {
             if (contains(target.element().getBoundingClientRect(), x, y)) {
-                return new HitResult(style, target.lines());
+                return new HitResult(style, List.of(target.title()));
             }
         }
         return new HitResult(style, List.of());
@@ -414,11 +401,7 @@ public final class QuestDetailView {
         }
     }
 
-    private record TooltipTarget(Element element, List<Component> lines) {
-        private TooltipTarget {
-            lines = List.copyOf(lines);
-        }
-    }
+    private record TooltipTarget(Element element, Component title) {}
 
 
     private static boolean contains(Element.DOMRect rect, double x, double y) {

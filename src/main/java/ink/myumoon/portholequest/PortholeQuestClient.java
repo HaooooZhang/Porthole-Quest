@@ -1,15 +1,18 @@
 package ink.myumoon.portholequest;
 
+import com.sighs.apricityui.resource.Font;
 import ink.myumoon.portholequest.client.probe.ApricityProbe;
 import ink.myumoon.portholequest.client.input.PortholeKeyMappings;
 import ink.myumoon.portholequest.client.sync.QuestLogController;
 import ink.myumoon.portholequest.ftbq.FtbqBridge;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
@@ -20,6 +23,7 @@ public final class PortholeQuestClient {
         modContainer.registerConfig(ModConfig.Type.CLIENT, Config.SPEC);
         modContainer.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         modEventBus.addListener(PortholeKeyMappings::register);
+        modEventBus.addListener(PortholeQuestClient::registerClientReloadListeners);
         var controller = new QuestLogController(new FtbqBridge());
         NeoForge.EVENT_BUS.addListener(controller::onClientTick);
         NeoForge.EVENT_BUS.addListener(controller::onJournalUse);
@@ -27,5 +31,10 @@ public final class PortholeQuestClient {
         if (!FMLEnvironment.production) {
             NeoForge.EVENT_BUS.addListener(ApricityProbe::registerClientCommands);
         }
+    }
+
+    private static void registerClientReloadListeners(RegisterClientReloadListenersEvent event) {
+        ResourceManagerReloadListener fonts = resources -> Font.prepareReload();
+        event.registerReloadListener(fonts);
     }
 }

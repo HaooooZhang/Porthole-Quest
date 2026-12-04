@@ -5,10 +5,13 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.client.Client;
 import com.sighs.apricityui.dev.resource.ResourcePreviewDialog;
 import com.sighs.apricityui.event.MouseEvent;
+import com.sighs.apricityui.layout.Box;
 import com.sighs.apricityui.layout.Position;
 import com.sighs.apricityui.render.Base;
+import com.sighs.apricityui.render.Drawer;
 import com.sighs.apricityui.render.FrameTimingHud;
 import com.sighs.apricityui.render.Mask;
+import com.sighs.apricityui.resource.Font;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.sighs.apricityui.style.Cursor;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -70,10 +73,13 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private static final int BACK_SIZE = 28;
     private static final int BACK_LEFT = 336 - BACK_SIZE + 1;
     private static final int BACK_TOP = 208 - BACK_SIZE + 1;
+    private static Boolean lastUnicodeFont;
+    private static boolean lastJapaneseGlyphVariants;
     private QuestLogSnapshot snapshot;
     private final ScreenRefreshGuard refreshGuard = new ScreenRefreshGuard();
     private Document boundDocument;
     private long boundGeneration = -1;
+    private long boundFontMetricsRevision = -1;
     private int frameLeft;
     private int frameTop;
     private Position previousMouse;
@@ -160,8 +166,22 @@ public final class PortholeQuestScreen extends ApricityScreen {
         captureListScroll();
         captureDetailScroll();
         resetPressedInputs();
+        refreshVanillaFontOptions();
         super.init();
         bindCurrentDocument();
+    }
+
+    private static void refreshVanillaFontOptions() {
+        var options = Minecraft.getInstance().options;
+        boolean unicodeFont = options.forceUnicodeFont().get();
+        boolean japaneseGlyphVariants = options.japaneseGlyphVariants().get();
+        if (lastUnicodeFont == null || lastUnicodeFont != unicodeFont
+                || lastJapaneseGlyphVariants != japaneseGlyphVariants) {
+            // Vanilla updates these font filters in place. Its resource reload listener does not run.
+            Font.prepareReload();
+            lastUnicodeFont = unicodeFont;
+            lastJapaneseGlyphVariants = japaneseGlyphVariants;
+        }
     }
 
     @Override
@@ -602,6 +622,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         Document document = getLinkedDocument();
         return document != null && document == boundDocument && document.isCurrentGeneration(boundGeneration)
                 && !listDirty && !detailDirty && !chapterDetailDirty
+                && Font.getMetricsRevision() == boundFontMetricsRevision
                 // AUI 1.2.9 reports pending layout/render commits through this single check.
                 && !document.hasPendingRenderState()
                 && (flowchartDialog == null || !flowchartDialog.isDragging());
@@ -671,6 +692,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     @Override
     public void tick() {
+        refreshVanillaFontOptions();
         super.tick();
         if (!Minecraft.getInstance().isWindowActive()) resetPressedInputs();
         detailHistory.setLimit(Config.MAX_DETAIL_HISTORY.get());
@@ -689,7 +711,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
         refreshTabs();
         Document document = getLinkedDocument();
         if (listDirty || detailDirty || chapterDetailDirty || document != boundDocument
-                || document != null && document.getRefreshGeneration() != boundGeneration) {
+                || document != null && (document.getRefreshGeneration() != boundGeneration
+                || Font.getMetricsRevision() != boundFontMetricsRevision)) {
             try {
                 bindCurrentDocument();
             } catch (RuntimeException exception) {
@@ -864,7 +887,10 @@ public final class PortholeQuestScreen extends ApricityScreen {
         previousMouse = null;
         long generation = document.getRefreshGeneration();
         boolean documentChanged = document != boundDocument || generation != boundGeneration;
-        if (documentChanged) {
+        long fontMetricsRevision = Font.getMetricsRevision();
+        boolean fontMetricsChanged = fontMetricsRevision != boundFontMetricsRevision;
+        if (fontMetricsChanged) document.invalidateFontMetrics();
+        if (documentChanged || fontMetricsChanged) {
             chapterClicks.reset();
             resetPressedInputs();
             if (descriptionDialog != null) descriptionDialog.refreshResources(font);
@@ -877,7 +903,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         if (!previousDetail.equals(detail)) {
             detailDirty = true;
         }
-        boolean rebindDetail = detailDirty || documentChanged;
+        boolean rebindDetail = detailDirty || documentChanged || fontMetricsChanged;
         refreshTabs();
         var listGroups = ChapterGroupTabs.select(visibleGroups, effectiveGroup);
         String groupTitle = effectiveGroup.all() ? allGroupTitle() : listGroups.getFirst().title();
@@ -909,20 +935,9 @@ public final class PortholeQuestScreen extends ApricityScreen {
                     this::openQuest);
         }
         document.commitRenderState();
-        var entries = document.querySelector("#list-entries");
-        entries.setScrollTop(listScroll);
-        listScroll = entries.getTargetScrollTop();
-        // A list-only rebuild can still make AUI recalculate the shared layout and
-        // reset the independent detail scroll model. Restore the Java-owned value
-        // after every commit; the detail DOM itself is only rebuilt when rebindDetail
-        // is true.
-        var detailContent = document.querySelector("#detail-content");
-        if (detailContent != null) {
-            detailContent.setScrollTop(detailScroll);
-            detailScroll = detailContent.getTargetScrollTop();
-        } else {
-            detailScroll = 0;
-        }
+        listScroll = restoreScrollTop(document, "#list-entries", listScroll);
+        detailScroll = restoreScrollTop(document, "#detail-content", detailScroll);
+        document.commitRenderState();
         listDirty = false;
         detailDirty = false;
         chapterDetailDirty = false;
@@ -930,6 +945,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         updateFrameTransform();
         boundDocument = document;
         boundGeneration = document.getRefreshGeneration();
+        boundFontMetricsRevision = fontMetricsRevision;
         refreshGuard.viewChanged();
         PortholeQuest.LOGGER.info("[PortholeQuest R1] Bound documentGeneration={} fileGeneration={} groups={} chapters={} entries={} viewport={}x{} renderScale={} frameOrigin={}x{} gui={}x{}",
                 boundGeneration, snapshot.fileGeneration(), snapshot.groups().size(), snapshot.chapterCount(),
@@ -1117,11 +1133,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
         if (document == null || document.isDisposed()) return;
         captureDetailScroll();
         document.commitRenderState();
-        var detailContent = document.querySelector("#detail-content");
-        if (detailContent != null) {
-            detailContent.setScrollTop(detailScroll);
-            detailScroll = detailContent.getTargetScrollTop();
-        }
+        detailScroll = restoreScrollTop(document, "#detail-content", detailScroll);
+        document.commitRenderState();
     }
 
     private void handleDescriptionClick(Style style) {
@@ -1321,6 +1334,22 @@ public final class PortholeQuestScreen extends ApricityScreen {
         var valid = new HashSet<Long>();
         for (var group : snapshot.groups()) for (var chapter : group.chapters()) valid.add(chapter.id());
         expanded.keySet().retainAll(valid);
+    }
+
+    private static double restoreScrollTop(Document document, String selector, double savedTop) {
+        Element element = document.querySelector(selector);
+        if (element == null) return 0;
+        double scrollLimit = Math.max(0, element.scrollHeight - Box.of(element).innerSize().height());
+        double top = Math.clamp(savedTop, 0, scrollLimit);
+        // setScrollTop only updates AUI's animation target. Restore the visible offset too
+        // so a newly bound element does not animate from the top after synchronization.
+        if (Double.compare(element.getScrollTop(), top) != 0) {
+            element.scrollTop = top;
+            element.getLayout().invalidateScrollVersion();
+            document.markDirty(element, Drawer.REPAINT | Drawer.HITTEST);
+        }
+        element.setScrollTop(top);
+        return top;
     }
 
     private void captureListScroll() {

@@ -222,7 +222,7 @@ public final class FtbqBridge {
                 default -> QuestLogSnapshot.RewardState.CANT_CLAIM;
             };
             String typeTitle = reward.getType().getDisplayName().getString();
-            String title = reward.getAltTitle().getString();
+            String title = reward.getTitle().getString();
             if (title.isBlank()) title = typeTitle;
             rewards.add(new QuestLogSnapshot.RewardDetail(reward.id, reward.getType().getTypeId().toString(),
                     typeTitle, title, reward.getAltIcon().getJson().toString(), state, autoClaim.name(),
