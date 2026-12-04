@@ -103,6 +103,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private final ScreenStateHistory detailHistory;
     private DetailHeaderView detailHeader;
     private boolean boundFlowchartEnabled;
+    private Config.QuestDetailHeaderLayout boundQuestDetailHeaderLayout;
     private InputConstants.Key boundFlowchartKey;
     private KeyModifier boundFlowchartModifier;
     private InputConstants.Key boundTrackKey;
@@ -410,7 +411,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 }
                 Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
                 if (document == boundDocument && document.isCurrentGeneration(boundGeneration)) {
-                    QuestLogView.drawScrollbar(graphics, document, frameLeft, frameTop);
+                    QuestLogView.drawScrollbar(graphics, document, "#list-entries", frameLeft, frameTop);
                 }
                 // Tab/chapter-list refreshes set listDirty, but they do not replace
                 // the native detail header. Keep drawing the current header until
@@ -425,6 +426,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
                     QuestDetailView.HitResult detailHover = resolveQuestDetailHover(mouseX, mouseY);
                     questDetail.setHoveredDescriptionStyle(detailHover.style());
                     questDetail.draw(graphics, frameLeft, frameTop, viewport.renderScale());
+                    QuestLogView.drawScrollbar(graphics, document, "#detail-content", frameLeft, frameTop);
                 }
             }
             ResourcePreviewDialog.draw(graphics.pose(), document);
@@ -680,7 +682,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 || PortholeKeyMappings.FLOWCHART.getKeyModifier() != boundFlowchartModifier)) detailDirty = true;
         if (detail.kind() == ScreenViewState.Kind.QUEST
                 && (!PortholeKeyMappings.TRACK.getKey().equals(boundTrackKey)
-                || PortholeKeyMappings.TRACK.getKeyModifier() != boundTrackModifier)) detailDirty = true;
+                || PortholeKeyMappings.TRACK.getKeyModifier() != boundTrackModifier
+                || Config.QUEST_DETAIL_HEADER_LAYOUT.get() != boundQuestDetailHeaderLayout)) detailDirty = true;
         captureListScroll();
         captureDetailScroll();
         refreshTabs();
@@ -883,11 +886,12 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 this::changeFilter, this::clickChapter, this::openQuest, detail);
         if (rebindDetail) {
             boundFlowchartEnabled = Config.FLOWCHART_ENABLED.get();
+            boundQuestDetailHeaderLayout = Config.QUEST_DETAIL_HEADER_LAYOUT.get();
             boundFlowchartKey = PortholeKeyMappings.FLOWCHART.getKey();
             boundFlowchartModifier = PortholeKeyMappings.FLOWCHART.getKeyModifier();
             boundTrackKey = PortholeKeyMappings.TRACK.getKey();
             boundTrackModifier = PortholeKeyMappings.TRACK.getKeyModifier();
-            detailHeader = DetailHeaderView.bind(document, snapshot, detail, detailOpenedAt,
+            detailHeader = DetailHeaderView.bind(document, snapshot, detail, detailOpenedAt, boundQuestDetailHeaderLayout,
                     () -> getLinkedDocument() == document && document.isCurrentGeneration(generation)
                             && detail.kind() != ScreenViewState.Kind.BLANK,
                     this::openFlowchart, actionHandler, action -> pendingActions.contains(action));

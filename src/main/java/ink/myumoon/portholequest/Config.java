@@ -1,16 +1,36 @@
 package ink.myumoon.portholequest;
 
 import ink.myumoon.portholequest.model.ListFilter;
+import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.common.ModConfigSpec;
+import net.neoforged.neoforge.common.TranslatableEnum;
 
 /** Client journal settings. Live GUI state belongs to the current-world session cache. */
 public final class Config {
     public enum BlankDetailMode { IMAGE, BOOK, EMPTY }
+
+    public enum QuestDetailHeaderLayout implements TranslatableEnum {
+        LEFT_STACKED("leftStacked"),
+        CENTERED("centered");
+
+        private final String translationSuffix;
+
+        QuestDetailHeaderLayout(String translationSuffix) {
+            this.translationSuffix = translationSuffix;
+        }
+
+        @Override
+        public Component getTranslatedName() {
+            return Component.translatable("portholequest.configuration.questDetailHeaderLayout." + translationSuffix);
+        }
+    }
+
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.EnumValue<ListFilter> DEFAULT_LIST_FILTER;
     public static final ModConfigSpec.BooleanValue DEFAULT_CHAPTER_EXPANDED;
     public static final ModConfigSpec.BooleanValue SHOW_CHAPTER_PROGRESS;
     public static final ModConfigSpec.BooleanValue FLOWCHART_ENABLED;
+    public static final ModConfigSpec.EnumValue<QuestDetailHeaderLayout> QUEST_DETAIL_HEADER_LAYOUT;
     public static final ModConfigSpec.IntValue MAX_DETAIL_HISTORY;
     public static final ModConfigSpec.IntValue DESCRIPTION_PREVIEW_LINES;
     public static final ModConfigSpec.IntValue DESCRIPTION_DIALOG_LINES;
@@ -35,6 +55,8 @@ public final class Config {
         FLOWCHART_ENABLED = builder.comment("Allow the quest flowchart preview. Set false to hide its button and disable its shortcut.",
                         "Modpack authors can disable dependency previews to preserve discovery. This is a client setting, not a server-enforced lock.")
                 .define("flowchartEnabled", true);
+        QUEST_DETAIL_HEADER_LAYOUT = builder.comment("Layout of the quest detail header.")
+                .defineEnum("questDetailHeaderLayout", QuestDetailHeaderLayout.LEFT_STACKED);
         MAX_DETAIL_HISTORY = builder.comment("Maximum number of detail navigation history entries kept while the journal is open.",
                         "When exceeded, the oldest entries are discarded first.")
                 .defineInRange("maxDetailHistory", 32, 1, 256);

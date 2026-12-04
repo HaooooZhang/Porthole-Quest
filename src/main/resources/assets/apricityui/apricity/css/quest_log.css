@@ -42,6 +42,8 @@ body {
 #list-entries {
     position: absolute; left: 4px; top: 18px; width: 113px; height: 151px;
     overflow-y: auto; overflow-x: hidden;
+}
+#list-entries, #detail-content.quest-detail-content {
     /* Keep Apricity's drag target and gutter. The journal draws the atlas art in their place. */
     scrollbar-width: 2px;
     scrollbar-color: transparent transparent;
@@ -129,7 +131,14 @@ body {
 .quest-title-divider { left: 77px; top: 47px; width: 39px; height: 3px; background-position: -56px -68px; }
 .quest-detail-header #detail-subtitle { position: absolute; left: 8px; top: 51px; color: #807460; }
 .quest-detail-header .detail-subtitle-line { white-space: nowrap; }
-.quest-status-stamp { position: absolute; right: 12px; top: 7px; height: 14px; }
+.quest-detail-header.left-stacked .quest-icon-frame { left: 10px; }
+.quest-detail-header.left-stacked #detail-icon { left: 15px; }
+.quest-detail-header.left-stacked #detail-title { left: 42px; top: 12px; width: auto; }
+.quest-detail-header.left-stacked .quest-title-divider { left: 42px; top: 22px; }
+.quest-detail-header.left-stacked #detail-subtitle { left: 42px; top: 26px; text-align: left; }
+.quest-detail-header.left-stacked.without-subtitle #detail-title { top: 17px; }
+.quest-detail-header.left-stacked.without-subtitle .quest-title-divider { top: 27px; }
+.quest-status-stamp { position: absolute; top: 7px; height: 14px; }
 .quest-status-stamp .strip-fragment { height: 14px; }
 .quest-status-stamp-text {
     position: absolute; left: 3px; right: 3px; top: 3px; height: 9px;
@@ -140,8 +149,8 @@ body {
 .quest-status-complete { color: #51803f; }
 #detail-content { position: absolute; left: 0; top: 64px; width: 192px; height: 112px; overflow-y: auto; overflow-x: hidden; padding: 0 4px; }
 #detail-content.quest-detail-content {
-    padding: 0 10px 3px;
-    scrollbar-width: 2px; scrollbar-color: #967858 #ded0af;
+    width: 183px;
+    padding: 0 1px 3px 10px;
 }
 .detail-empty { padding: 6px 4px; color: #a79779; word-break: break-all; }
 .detail-note { padding: 5px 3px; color: #a79779; word-break: break-all; }

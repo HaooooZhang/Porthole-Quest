@@ -255,15 +255,15 @@ public final class QuestLogView {
         element.setInlineStyleProperty("height", height + "px");
     }
 
-    /** Paint the list scrollbar above AUI, whose scroll model still handles wheel and drag input. */
-    public static void drawScrollbar(GuiGraphics graphics, Document document, int frameLeft, int frameTop) {
-        Element list = require(document, "#list-entries");
-        if (!list.hasVerticalScrollRange()) return;
+    /** Paint the journal scrollbar above AUI, whose scroll model still handles wheel and drag input. */
+    public static void drawScrollbar(GuiGraphics graphics, Document document, String selector, int frameLeft, int frameTop) {
+        Element scrollable = document.querySelector(selector);
+        if (scrollable == null || !scrollable.hasVerticalScrollRange()) return;
 
-        var bounds = list.getBoundingClientRect();
+        var bounds = scrollable.getBoundingClientRect();
         var viewport = document.getViewport();
-        double viewHeight = list.getClientHeight();
-        double scrollRange = list.scrollHeight - viewHeight;
+        double viewHeight = scrollable.getClientHeight();
+        double scrollRange = scrollable.scrollHeight - viewHeight;
         if (scrollRange <= 0) return;
 
         // Match AUI's inset and minimum thumb length, then snap the art to document pixels.
@@ -275,9 +275,9 @@ public final class QuestLogView {
         if (trackHeight < 3) return;
         double trackLength = viewHeight - 2 * inset;
         double minThumbLength = 10 / viewport.scissorScale();
-        double thumbLength = Math.min(trackLength, Math.max(minThumbLength, trackLength * viewHeight / list.scrollHeight));
+        double thumbLength = Math.min(trackLength, Math.max(minThumbLength, trackLength * viewHeight / scrollable.scrollHeight));
         int thumbHeight = Mth.clamp((int) Math.round(thumbLength), 3, trackHeight);
-        double progress = Mth.clamp(list.getScrollTop() / scrollRange, 0, 1);
+        double progress = Mth.clamp(scrollable.getScrollTop() / scrollRange, 0, 1);
         int thumbTop = trackTop + (int) Math.round(progress * (trackHeight - thumbHeight));
 
         var pose = graphics.pose();

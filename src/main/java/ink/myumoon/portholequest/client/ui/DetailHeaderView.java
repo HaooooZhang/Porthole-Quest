@@ -23,9 +23,13 @@ import java.util.function.Predicate;
 /** AUI lays out the header. Minecraft measures text and draws the icons and title marquee. */
 public final class DetailHeaderView {
     private static final int BOOK_TITLE_SCALE = 2;
-    private static final int SUBTITLE_TOP = 51;
-    private static final int SUBTITLE_WIDTH = 176;
+    private static final int STACKED_SUBTITLE_TOP = 26;
+    private static final int STACKED_SUBTITLE_WIDTH = 138;
+    private static final int CENTERED_SUBTITLE_TOP = 51;
+    private static final int CENTERED_SUBTITLE_WIDTH = 176;
+    private static final int STAMP_RIGHT_INSET = 12;
     private final String title;
+    private final boolean leftAlignedTitle;
     private final PreparedIcon icon;
     private final Element iconAnchor;
     private final Element titleAnchor;
@@ -39,9 +43,11 @@ public final class DetailHeaderView {
     private final int bookTitleColor;
 
     private DetailHeaderView(String title, String iconJson, Element iconAnchor, Element titleAnchor, long openedAt,
+                             boolean leftAlignedTitle,
                              Config.BlankDetailMode blankMode, ResourceLocation blankTexture,
                              int blankWidth, int blankHeight, int textureWidth, int textureHeight) {
         this.title = title;
+        this.leftAlignedTitle = leftAlignedTitle;
         this.icon = iconJson == null ? null : PreparedIcon.parse(iconJson);
         this.iconAnchor = iconAnchor;
         this.titleAnchor = titleAnchor;
@@ -57,7 +63,8 @@ public final class DetailHeaderView {
     }
 
     public static DetailHeaderView bind(Document document, QuestLogSnapshot snapshot, ScreenViewState state,
-                                        long openedAt, BooleanSupplier currentBinding, Runnable openFlowchart,
+                                        long openedAt, Config.QuestDetailHeaderLayout questHeaderLayout,
+                                        BooleanSupplier currentBinding, Runnable openFlowchart,
                                         Consumer<QuestAction> actionHandler, Predicate<QuestAction> isPending) {
         Element panel = document.querySelector("#detail-panel");
         panel.replaceChildren();
@@ -76,9 +83,9 @@ public final class DetailHeaderView {
                 Element titleAnchor = append(document, header, "blank-book-title", "");
                 titleAnchor.setAttribute("data-title", snapshot.bookTitle());
                 return new DetailHeaderView(snapshot.bookTitle(), snapshot.bookIconJson(),
-                        iconAnchor, titleAnchor, openedAt, mode, null, 0, 0, 0, 0);
+                        iconAnchor, titleAnchor, openedAt, false, mode, null, 0, 0, 0, 0);
             }
-            return new DetailHeaderView("", null, image, null, openedAt, mode,
+            return new DetailHeaderView("", null, image, null, openedAt, false, mode,
                     mode == Config.BlankDetailMode.IMAGE ? resource(Config.BLANK_DETAIL_IMAGE.get()) : null,
                     Config.BLANK_DETAIL_IMAGE_WIDTH.get(), Config.BLANK_DETAIL_IMAGE_HEIGHT.get(),
                     Config.BLANK_DETAIL_TEXTURE_WIDTH.get(), Config.BLANK_DETAIL_TEXTURE_HEIGHT.get());
@@ -95,6 +102,7 @@ public final class DetailHeaderView {
             }
         }
         boolean quest = state.kind() == ScreenViewState.Kind.QUEST;
+        boolean leftStacked = quest && questHeaderLayout == Config.QuestDetailHeaderLayout.LEFT_STACKED;
         String iconJson;
         String subtitle;
         String status = "";
@@ -111,7 +119,9 @@ public final class DetailHeaderView {
         }
         Element header = append(document, panel, "detail-header", "");
         if (quest) {
-            header.setAttribute("class", "quest-detail-header");
+            String cssClass = "quest-detail-header";
+            if (leftStacked) cssClass += subtitle.isBlank() ? " left-stacked without-subtitle" : " left-stacked";
+            header.setAttribute("class", cssClass);
             appendClass(document, header, "list-sprite quest-icon-frame", "");
         }
         Element iconAnchor = append(document, header, "detail-icon", "");
@@ -119,12 +129,18 @@ public final class DetailHeaderView {
         titleAnchor.setAttribute("data-title", title);
         if (quest) {
             appendClass(document, header, "list-sprite quest-title-divider", "");
-            if (questState != null) appendQuestStatus(document, header, Minecraft.getInstance().font, questState);
+            int titleRight = STAMP_RIGHT_INSET;
+            if (questState != null) {
+                titleRight += appendQuestStatus(document, header, Minecraft.getInstance().font, questState) + 6;
+            }
+            if (leftStacked) titleAnchor.setInlineStyleProperty("right", titleRight + "px");
         }
         int subtitleLines = 0;
         if (quest && !subtitle.isBlank()) {
             // The line under the ornament displays the quest author's subtitle.
             Element subtitleElement = append(document, header, "detail-subtitle", "");
+            int subtitleWidth = leftStacked ? STACKED_SUBTITLE_WIDTH : CENTERED_SUBTITLE_WIDTH;
+            subtitleElement.setInlineStyleProperty("width", subtitleWidth + "px");
             var splitter = Minecraft.getInstance().font.getSplitter();
             for (String line : subtitle.split("\\R", -1)) {
                 if (line.isEmpty()) {
@@ -132,7 +148,7 @@ public final class DetailHeaderView {
                     subtitleLines++;
                     continue;
                 }
-                for (FormattedText wrapped : splitter.splitLines(Component.literal(line), SUBTITLE_WIDTH, Style.EMPTY)) {
+                for (FormattedText wrapped : splitter.splitLines(Component.literal(line), subtitleWidth, Style.EMPTY)) {
                     appendClass(document, subtitleElement, "detail-subtitle-line", wrapped.getString());
                     subtitleLines++;
                 }
@@ -150,16 +166,21 @@ public final class DetailHeaderView {
             }
         }
         if (!status.isBlank()) append(document, header, "detail-status", status);
-        int headerHeight = Math.min(quest ? 142 : 160,
-                Math.max(quest ? SUBTITLE_TOP : 64, SUBTITLE_TOP + subtitleLines * 9));
+        int centeredHeight = CENTERED_SUBTITLE_TOP + subtitleLines * 9;
+        int headerHeight = Math.clamp(centeredHeight, 64, 160);
+        if (quest) {
+            headerHeight = leftStacked
+                    ? Math.clamp(STACKED_SUBTITLE_TOP + subtitleLines * 9 + 4, 40, 142)
+                    : Math.min(centeredHeight, 142);
+        }
         header.setInlineStyleProperty("height", headerHeight + "px");
         panel.setAttribute("data-detail-header-height", Integer.toString(headerHeight));
         appendActionFooter(document, panel, snapshot, state, currentBinding, openFlowchart, actionHandler, isPending);
-        return new DetailHeaderView(title, iconJson, iconAnchor, titleAnchor, openedAt,
+        return new DetailHeaderView(title, iconJson, iconAnchor, titleAnchor, openedAt, leftStacked,
                 null, null, 0, 0, 0, 0);
     }
 
-    private static void appendQuestStatus(Document document, Element header, Font font, QuestLogSnapshot.QuestState state) {
+    private static int appendQuestStatus(Document document, Element header, Font font, QuestLogSnapshot.QuestState state) {
         String key = switch (state) {
             case LOCKED -> "flowchart.state.locked";
             case AVAILABLE, STARTED -> "chapter_state.started";
@@ -177,9 +198,12 @@ public final class DetailHeaderView {
             case COMPLETED, REWARD -> 120;
         };
         String text = Component.translatable("ui.portholequest." + key).getString();
+        int width = Math.clamp(font.width(text) + 8, 30, 76);
         Element stamp = appendClass(document, header, "quest-status-stamp quest-status-" + style, "");
-        QuestLogView.tileStrip(document, stamp, Math.clamp(font.width(text) + 8, 30, 76), sourceX, 68, 12, 3);
+        stamp.setInlineStyleProperty("right", STAMP_RIGHT_INSET + "px");
+        QuestLogView.tileStrip(document, stamp, width, sourceX, 68, 12, 3);
         appendClass(document, stamp, "quest-status-stamp-text", text);
+        return width;
     }
 
     private static void appendActionFooter(Document document, Element panel, QuestLogSnapshot snapshot,
@@ -297,13 +321,14 @@ public final class DetailHeaderView {
             int x = (int) Math.round(titleRect.x);
             int y = (int) Math.round(titleRect.y);
             int width = (int) Math.round(titleRect.width);
-            int overflow = Math.max(0, font.width(title) - width);
-            int offset = marqueeOffset(overflow, Math.max(0, now - openedAt));
+            int textWidth = font.width(title);
+            int overflow = Math.max(0, textWidth - width);
+            int offset = -marqueeOffset(overflow, Math.max(0, now - openedAt));
+            if (!leftAlignedTitle && overflow == 0) offset = (width - textWidth) / 2;
             graphics.enableScissor((int) Math.floor(left + x * scale), (int) Math.floor(top + y * scale),
                     (int) Math.ceil(left + (x + width) * scale), (int) Math.ceil(top + (y + 10) * scale));
             try {
-                graphics.drawString(font, title, x + (overflow == 0 ? (width - font.width(title)) / 2 : -offset),
-                        y, 0xff423027, false);
+                graphics.drawString(font, title, x + offset, y, 0xff423027, false);
                 graphics.flush();
             } finally {
                 graphics.disableScissor();
