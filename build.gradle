@@ -31,6 +31,14 @@ tasks.named('processResources') {
     from('src/main/resources/assets/portholequest/textures/gui/icon/gui.png') {
         into 'assets/apricityui/apricity/textures/portholequest'
     }
+    from('src/main/resources/assets/portholequest/textures/gui/overlay/gui.png') {
+        into 'assets/apricityui/apricity/textures/portholequest'
+        rename { 'description-paper.png' }
+    }
+    from('src/main/resources/assets/portholequest/textures/gui/overlay/sprite.png') {
+        into 'assets/apricityui/apricity/textures/portholequest'
+        rename { 'description-sprites.png' }
+    }
 }
 
 repositories {

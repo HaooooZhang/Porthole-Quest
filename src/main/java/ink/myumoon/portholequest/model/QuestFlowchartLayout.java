@@ -14,14 +14,16 @@ import java.util.Set;
 
 /** Finite, stable left-to-right layout for the read-only quest dependency preview. */
 public final class QuestFlowchartLayout {
-    public static final String REVISION = "r33-lane-packing-3";
+    public static final String REVISION = "r33-lane-packing-5";
     public static final int VIEWPORT_WIDTH = 292;
     public static final int VIEWPORT_HEIGHT = 174;
-    public static final int NODE_WIDTH = 32;
-    public static final int NODE_HEIGHT = 32;
+    public static final int NODE_WIDTH = 28;
+    public static final int NODE_HEIGHT = NODE_WIDTH;
     private static final int MARGIN = 12;
-    private static final int COLUMN_GAP = 40;
+    private static final int COLUMN_GAP = 36;
     private static final int ROW_GAP = 14;
+    private static final int COLUMN_STEP = NODE_WIDTH + COLUMN_GAP;
+    private static final int ROW_STEP = NODE_HEIGHT + ROW_GAP;
 
     private QuestFlowchartLayout() {}
 
@@ -185,16 +187,15 @@ public final class QuestFlowchartLayout {
         int canvasWidth = VIEWPORT_WIDTH;
         int canvasHeight = VIEWPORT_HEIGHT;
         int maxLayer = columns.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
-        int stepY = NODE_HEIGHT + ROW_GAP;
         int maxSideCount = rowById.values().stream().mapToInt(row -> Math.abs(row)).max().orElse(0);
-        canvasHeight = Math.max(canvasHeight, 2 * (MARGIN + NODE_HEIGHT / 2 + maxSideCount * stepY));
+        canvasHeight = Math.max(canvasHeight, 2 * (MARGIN + NODE_HEIGHT / 2 + maxSideCount * ROW_STEP));
         for (int column = 0; column <= maxLayer; column++) {
             List<Long> rows = columns.getOrDefault(column, List.of());
-            int x = MARGIN + column * (NODE_WIDTH + COLUMN_GAP);
+            int x = MARGIN + column * COLUMN_STEP;
             int centerY = canvasHeight / 2 - NODE_HEIGHT / 2;
             for (long id : rows) {
                 int row = rowById.get(id);
-                int y = centerY + row * stepY;
+                int y = centerY + row * ROW_STEP;
                 nodes.add(new Node(available.get(id), x, y, layer.get(id), row));
             }
             canvasWidth = Math.max(canvasWidth, x + NODE_WIDTH + MARGIN);
@@ -537,7 +538,7 @@ public final class QuestFlowchartLayout {
             }
             routing = new QuestFlowchartRouting.Workspace(ids.size(), from, to);
             for (index = 0; index < ids.size(); index++) {
-                routing.x[index] = this.layers[index] * (NODE_WIDTH + COLUMN_GAP);
+                routing.x[index] = this.layers[index] * COLUMN_STEP;
             }
         }
 
@@ -548,7 +549,7 @@ public final class QuestFlowchartLayout {
                 int row = assignment.values[index];
                 routing.active[index] = row != RowAssignments.UNASSIGNED;
                 if (!routing.active[index]) continue;
-                routing.y[index] = row * (NODE_HEIGHT + ROW_GAP);
+                routing.y[index] = row * ROW_STEP;
                 span = Math.max(span, Math.abs(row));
                 distance += Math.abs(row);
                 occupied[occupiedCount++] = ((long) layers[index] << 32) | (row & 0xffffffffL);

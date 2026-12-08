@@ -3,11 +3,13 @@ package ink.myumoon.portholequest;
 import com.sighs.apricityui.resource.Font;
 import ink.myumoon.portholequest.client.probe.ApricityProbe;
 import ink.myumoon.portholequest.client.input.PortholeKeyMappings;
+import ink.myumoon.portholequest.client.screen.PortholeQuestScreen;
 import ink.myumoon.portholequest.client.sync.QuestLogController;
 import ink.myumoon.portholequest.ftbq.FtbqBridge;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.ModContainer;
@@ -28,6 +30,7 @@ public final class PortholeQuestClient {
         NeoForge.EVENT_BUS.addListener(controller::onClientTick);
         NeoForge.EVENT_BUS.addListener(controller::onJournalUse);
         NeoForge.EVENT_BUS.addListener(controller::onLogout);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, PortholeQuestScreen::onDialogKeyPressed);
         if (!FMLEnvironment.production) {
             NeoForge.EVENT_BUS.addListener(ApricityProbe::registerClientCommands);
         }

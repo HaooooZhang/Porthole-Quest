@@ -1,31 +1,52 @@
 package ink.myumoon.portholequest.client.ui;
 
+import com.mojang.math.Axis;
+import com.sighs.apricityui.element.Canvas;
+import com.sighs.apricityui.event.MouseEvent;
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Position;
 import ink.myumoon.portholequest.model.QuestFlowchartLayout;
+import ink.myumoon.portholequest.model.QuestFlowchartRouting;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
+import java.awt.RenderingHints;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.LongConsumer;
 
-/** Transient, read-only quest dependency preview. Its viewport is discarded on close. */
+/** AUI paints and clips the graph; the viewport belongs to this open dialog. */
 public final class QuestFlowchartDialog {
-    private static final int LEFT = 18;
-    private static final int TOP = 4;
-    private static final int WIDTH = 300;
-    private static final int HEIGHT = 200;
+    private static final String PAGE_PATH = "screens/quest_flowchart.html";
     private static final int VIEW_LEFT = 4;
     private static final int VIEW_TOP = 20;
     private static final int VIEW_WIDTH = QuestFlowchartLayout.VIEWPORT_WIDTH;
     private static final int VIEW_HEIGHT = QuestFlowchartLayout.VIEWPORT_HEIGHT;
     private static final int SCROLL_STEP = 24;
+    private static final int ICON_SIZE = 16;
+    private static final int ICON_INSET = (QuestFlowchartLayout.NODE_WIDTH - ICON_SIZE) / 2;
+    private static final double SLOT_SCALE = QuestFlowchartLayout.NODE_WIDTH / 18d;
+    private static final String SLOT_BACKGROUND_SIZE = String.format(Locale.ROOT, "%.4fpx %.4fpx",
+            QuestLogView.ATLAS_WIDTH * SLOT_SCALE, QuestLogView.ATLAS_HEIGHT * SLOT_SCALE);
+    private static final String SLOT_BACKGROUND_POSITION = String.format(Locale.ROOT, "%.4fpx %.4fpx",
+            -31 * SLOT_SCALE, -68 * SLOT_SCALE);
+    private static final int ARROW_PADDING = 5;
+
+    private final Map<String, PreparedIcon> icons = new HashMap<>();
+    private final Map<Long, NodeView> visibleNodes = new HashMap<>();
     private QuestFlowchartLayout.Graph graph;
     private Set<Long> chapterQuestIds;
-    private Map<String, PreparedIcon> icons = Map.of();
+    private Map<Long, QuestFlowchartLayout.Node> nodesById;
+    private List<EdgePath> edges;
     private int contentWidth;
     private int contentHeight;
     private double scrollX;
@@ -33,73 +54,81 @@ public final class QuestFlowchartDialog {
     private DragTarget dragTarget = DragTarget.NONE;
     private double lastMouseX;
     private double lastMouseY;
+    private JournalDialogSurface surface;
+    private long generation = -1;
+    private Element nodesElement;
+    private Element horizontalBar;
+    private Element verticalBar;
+    private Canvas canvas;
+    private FlowchartEdgeArt edgeArt;
+    private boolean viewDirty = true;
+    private int drawnScrollX = Integer.MIN_VALUE;
+    private int drawnScrollY = Integer.MIN_VALUE;
+    private Long drawnHover;
+    private QuestFlowchartLayout.Node hovered;
+    private Runnable pendingAction;
 
     public QuestFlowchartDialog(QuestFlowchartLayout.Graph graph, Set<Long> chapterQuestIds) {
         updateGraph(graph, chapterQuestIds);
-        scrollX = clamp(graph.initialScrollX(), 0, maxScrollX());
-        scrollY = clamp(graph.initialScrollY(), 0, maxScrollY());
+        setScroll(graph.initialScrollX(), graph.initialScrollY());
     }
 
-    /** Publish a fully prepared graph without resetting the currently open viewport. */
-    public void updateGraph(QuestFlowchartLayout.Graph prepared, Set<Long> chapterQuestIds) {
-        var preparedIcons = new HashMap<String, PreparedIcon>();
-        for (var node : prepared.nodes()) {
-            String json = node.quest().iconJson();
-            preparedIcons.computeIfAbsent(json, key -> {
-                PreparedIcon existing = icons.get(key);
-                return existing == null ? PreparedIcon.parse(key) : existing;
-            });
-        }
-        icons = Map.copyOf(preparedIcons);
-        this.graph = prepared;
+    /** Replace quest state while keeping the viewport on the current part of the graph. */
+    public void updateGraph(QuestFlowchartLayout.Graph next, Set<Long> chapterQuestIds) {
         this.chapterQuestIds = Set.copyOf(chapterQuestIds);
-        contentWidth = prepared.contentWidth();
-        contentHeight = prepared.contentHeight();
-        scrollX = clamp(scrollX, 0, maxScrollX());
-        scrollY = clamp(scrollY, 0, maxScrollY());
+        if (graph == next) return;
+        graph = next;
+        var byId = new HashMap<Long, QuestFlowchartLayout.Node>();
+        var iconKeys = new HashSet<String>();
+        for (var node : graph.nodes()) {
+            byId.put(node.quest().questId(), node);
+            iconKeys.add(node.quest().iconJson());
+        }
+        icons.keySet().retainAll(iconKeys);
+        nodesById = Map.copyOf(byId);
+        edges = graph.edges().stream().map(edge -> EdgePath.of(edge, graph.route(edge))).toList();
+        contentWidth = graph.contentWidth();
+        contentHeight = graph.contentHeight();
+        setScroll(scrollX, scrollY);
+        invalidateView();
     }
 
     public QuestFlowchartLayout.Graph graph() { return graph; }
 
     public void refreshResources() {
-        icons = Map.of();
-        updateGraph(graph, chapterQuestIds);
+        icons.clear();
+        if (surface != null) edgeArt = FlowchartEdgeArt.load();
+        if (surface != null && surface.document().isCurrentGeneration(generation)) {
+            nodesElement.replaceChildren();
+            surface.document().invalidateFontMetrics();
+        }
+        visibleNodes.clear();
+        invalidateView();
+        mouseReleased();
+    }
+
+    public void close() {
+        if (surface != null) surface.close();
+        surface = null;
+        mouseReleased();
     }
 
     public boolean isDragging() { return dragTarget != DragTarget.NONE; }
 
-    public void scroll(double mouseX, double mouseY, double amount, boolean horizontal,
-                       int frameLeft, int frameTop, float scale) {
-        double x = (mouseX - frameLeft) / scale - LEFT;
-        double y = (mouseY - frameTop) / scale - TOP;
-        if (!inViewport(x, y)) return;
-        if (horizontal && maxScrollX() > 0) scrollX = clamp(scrollX - amount * SCROLL_STEP, 0, maxScrollX());
-        else if (!horizontal && maxScrollY() > 0) scrollY = clamp(scrollY - amount * SCROLL_STEP, 0, maxScrollY());
-    }
-
     public void move(int horizontal, int vertical) {
-        scrollX = clamp(scrollX + horizontal * SCROLL_STEP, 0, maxScrollX());
-        scrollY = clamp(scrollY + vertical * SCROLL_STEP, 0, maxScrollY());
+        setScroll(scrollX + horizontal * SCROLL_STEP, scrollY + vertical * SCROLL_STEP);
     }
 
-    public void mouseDragged(double mouseX, double mouseY, int button, float scale) {
-        if (dragTarget == DragTarget.NONE || button != 0) return;
-        double dx = (mouseX - lastMouseX) / scale;
-        double dy = (mouseY - lastMouseY) / scale;
+    public void mouseDragged(double mouseX, double mouseY, int button) {
+        if (!isDragging() || button != 0) return;
+        double scale = surface.scale();
+        double deltaX = (mouseX - lastMouseX) / scale;
+        double deltaY = (mouseY - lastMouseY) / scale;
         switch (dragTarget) {
-            case CANVAS -> {
-                scrollX = clamp(scrollX - dx, 0, maxScrollX());
-                scrollY = clamp(scrollY - dy, 0, maxScrollY());
-            }
-            case HORIZONTAL_SCROLLBAR -> {
-                Scrollbar bar = horizontalScrollbar();
-                scrollX = clamp(scrollX + bar.scrollDelta(dx), 0, maxScrollX());
-            }
-            case VERTICAL_SCROLLBAR -> {
-                Scrollbar bar = verticalScrollbar();
-                scrollY = clamp(scrollY + bar.scrollDelta(dy), 0, maxScrollY());
-            }
-            default -> { }
+            case CANVAS -> setScroll(scrollX - deltaX, scrollY - deltaY);
+            case HORIZONTAL -> setScroll(scrollX + horizontalScrollbar().scrollDelta(deltaX), scrollY);
+            case VERTICAL -> setScroll(scrollX, scrollY + verticalScrollbar().scrollDelta(deltaY));
+            case NONE -> { }
         }
         lastMouseX = mouseX;
         lastMouseY = mouseY;
@@ -109,304 +138,321 @@ public final class QuestFlowchartDialog {
         dragTarget = DragTarget.NONE;
     }
 
-    public ClickResult mouseClicked(double mouseX, double mouseY, int button,
-                                    int frameLeft, int frameTop, float scale) {
-        if (button != 0) return new ClickResult(ClickKind.CONSUMED, 0);
-        double x = (mouseX - frameLeft) / scale - LEFT;
-        double y = (mouseY - frameTop) / scale - TOP;
-        if (x >= WIDTH - 19 && x < WIDTH - 4 && y >= 2 && y < 17) return new ClickResult(ClickKind.CLOSE, 0);
-        DragTarget scrollbar = scrollbarAt(x, y);
-        if (scrollbar != DragTarget.NONE) {
-            // Scrollbars cover the canvas, so handle them before any node underneath.
-            Scrollbar bar = scrollbar == DragTarget.HORIZONTAL_SCROLLBAR ? horizontalScrollbar() : verticalScrollbar();
-            double position = scrollbar == DragTarget.HORIZONTAL_SCROLLBAR ? x - VIEW_LEFT : y - VIEW_TOP;
-            if (position < bar.offset() || position >= bar.offset() + bar.thumbSize()) {
-                double value = clamp(bar.scrollDelta(position - bar.thumbSize() / 2), 0, bar.maxScroll());
-                if (scrollbar == DragTarget.HORIZONTAL_SCROLLBAR) scrollX = value;
-                else scrollY = value;
-            }
-            dragTarget = scrollbar;
-            lastMouseX = mouseX;
-            lastMouseY = mouseY;
-            return new ClickResult(ClickKind.CONSUMED, 0);
-        }
-        if (!inViewport(x, y)) return new ClickResult(ClickKind.CONSUMED, 0);
-        double graphX = x - VIEW_LEFT + scrollX;
-        double graphY = y - VIEW_TOP + scrollY;
-        for (var node : graph.nodes()) {
-            if (graphX >= node.x() && graphX < node.right() && graphY >= node.y() && graphY < node.bottom()) {
-                return node.quest().detailsAvailable()
-                        ? new ClickResult(ClickKind.OPEN_QUEST, node.quest().questId())
-                        : new ClickResult(ClickKind.CONSUMED, 0);
-            }
-        }
-        dragTarget = DragTarget.CANVAS;
-        lastMouseX = mouseX;
-        lastMouseY = mouseY;
-        return new ClickResult(ClickKind.CONSUMED, 0);
+    public void dispatch(MouseEvent event, int width, int height, Runnable close, LongConsumer openQuest) {
+        prepare(width, height, close, openQuest);
+        surface.dispatch(event);
+        Runnable action = pendingAction;
+        pendingAction = null;
+        if (action != null) action.run();
     }
 
-    public List<Component> tooltipAt(double mouseX, double mouseY, int frameLeft, int frameTop, float scale) {
-        var node = nodeAt(mouseX, mouseY, frameLeft, frameTop, scale);
-        if (node == null) return List.of();
-        var quest = node.quest();
+    public void draw(GuiGraphics graphics, int width, int height, int mouseX, int mouseY,
+                     Runnable close, LongConsumer openQuest) {
+        prepare(width, height, close, openQuest);
+        hovered = isDragging() ? null : nodeAt(mouseX, mouseY);
+        redrawEdges(hovered == null ? null : hovered.quest().questId());
+        surface.draw(graphics);
+        drawNativeIcons(graphics);
+        drawScrollbars(graphics);
+    }
+
+    public List<Component> tooltip() {
+        if (hovered == null) return List.of();
+        var quest = hovered.quest();
         var tooltip = new ArrayList<Component>();
         tooltip.add(Component.literal(quest.title()));
-        tooltip.add(Component.translatable(statusKey(quest.state())));
+        tooltip.add(Component.translatable("ui.portholequest.flowchart.state." + stateName(quest.state())));
         if (!chapterQuestIds.contains(quest.questId())) {
             tooltip.add(Component.translatable("ui.portholequest.flowchart.external"));
         }
         if (quest.pinned()) tooltip.add(Component.translatable("ui.portholequest.flowchart.tracked"));
         if (!quest.detailsAvailable()) tooltip.add(Component.translatable("ui.portholequest.flowchart.details_hidden"));
-        return List.copyOf(tooltip);
+        return tooltip;
     }
 
-    private QuestFlowchartLayout.Node nodeAt(double mouseX, double mouseY, int frameLeft, int frameTop, float scale) {
-        double x = (mouseX - frameLeft) / scale - LEFT;
-        double y = (mouseY - frameTop) / scale - TOP;
-        if (!inViewport(x, y) || scrollbarAt(x, y) != DragTarget.NONE) return null;
-        double graphX = x - VIEW_LEFT + scrollX;
-        double graphY = y - VIEW_TOP + scrollY;
+    private void prepare(int width, int height, Runnable close, LongConsumer openQuest) {
+        if (surface == null) {
+            surface = new JournalDialogSurface(PAGE_PATH);
+            edgeArt = FlowchartEdgeArt.load();
+        }
+        surface.updateTransform(width, height);
+        Document document = surface.document();
+        if (!document.isCurrentGeneration(generation)) {
+            Element viewport = document.querySelector("#flowchart-viewport");
+            nodesElement = document.querySelector("#flowchart-nodes");
+            horizontalBar = document.querySelector("#flowchart-horizontal-scroll");
+            verticalBar = document.querySelector("#flowchart-vertical-scroll");
+            canvas = (Canvas) document.querySelector("#flowchart-edges");
+            document.querySelector("#flowchart-title").setTextContent(
+                    Component.translatable("ui.portholequest.flowchart.title").getString());
+            Element closeButton = document.querySelector("#flowchart-close");
+            closeButton.setAttribute("aria-label", Component.translatable("ui.portholequest.flowchart.close").getString());
+            closeButton.addEventListener("click", event -> {
+                if (event instanceof MouseEvent mouse && mouse.button == 0) pendingAction = close;
+            });
+            viewport.addEventListener("mousedown", event -> {
+                if (event instanceof MouseEvent mouse && mouse.button == 0 && nodeFor(mouse.target) == null) {
+                    startDrag(DragTarget.CANVAS, mouse);
+                }
+            });
+            viewport.addEventListener("wheel", event -> {
+                if (!(event instanceof MouseEvent mouse)) return;
+                double delta = mouse.deltaY * surface.scale() * SCROLL_STEP;
+                if (mouse.shiftKey) setScroll(scrollX + delta, scrollY);
+                else setScroll(scrollX, scrollY + delta);
+                event.preventDefault();
+            });
+            horizontalBar.addEventListener("mousedown", event -> {
+                if (event instanceof MouseEvent mouse && mouse.button == 0) startDrag(DragTarget.HORIZONTAL, mouse);
+            });
+            verticalBar.addEventListener("mousedown", event -> {
+                if (event instanceof MouseEvent mouse && mouse.button == 0) startDrag(DragTarget.VERTICAL, mouse);
+            });
+            visibleNodes.clear();
+            generation = document.getRefreshGeneration();
+            invalidateView();
+        }
+        if (viewDirty) {
+            syncNodes(document, openQuest);
+            horizontalBar.setInlineStyleProperty("display", contentWidth > VIEW_WIDTH ? "block" : "none");
+            verticalBar.setInlineStyleProperty("display", contentHeight > VIEW_HEIGHT ? "block" : "none");
+            document.commitRenderState();
+            viewDirty = false;
+        }
+    }
+
+    private void invalidateView() {
+        viewDirty = true;
+        drawnScrollX = Integer.MIN_VALUE;
+    }
+
+    private void setScroll(double x, double y) {
+        double nextX = Math.clamp(x, 0, contentWidth - VIEW_WIDTH);
+        double nextY = Math.clamp(y, 0, contentHeight - VIEW_HEIGHT);
+        if (nextX == scrollX && nextY == scrollY) return;
+        scrollX = nextX;
+        scrollY = nextY;
+        viewDirty = true;
+    }
+
+    private void syncNodes(Document document, LongConsumer openQuest) {
+        int offsetX = (int) Math.round(scrollX);
+        int offsetY = (int) Math.round(scrollY);
+        for (Iterator<Map.Entry<Long, NodeView>> iterator = visibleNodes.entrySet().iterator(); iterator.hasNext();) {
+            var entry = iterator.next();
+            var node = nodesById.get(entry.getKey());
+            if (node == null || !visible(node, offsetX, offsetY) || !entry.getValue().node().equals(node)) {
+                entry.getValue().element().remove();
+                iterator.remove();
+            }
+        }
         for (var node : graph.nodes()) {
-            if (graphX < node.x() || graphX >= node.right() || graphY < node.y() || graphY >= node.bottom()) continue;
-            return node;
-        }
-        return null;
-    }
-
-    public void draw(GuiGraphics graphics, Font font, int frameLeft, int frameTop, float scale,
-                     int screenWidth, int screenHeight, double mouseX, double mouseY) {
-        var hovered = nodeAt(mouseX, mouseY, frameLeft, frameTop, scale);
-        graphics.pose().pushPose();
-        graphics.pose().translate(0, 0, 600);
-        try {
-            drawAtOverlayLayer(graphics, font, frameLeft, frameTop, scale, screenWidth, screenHeight, hovered);
-        } finally {
-            graphics.pose().popPose();
+            if (!visible(node, offsetX, offsetY)) continue;
+            NodeView view = visibleNodes.computeIfAbsent(node.quest().questId(), id -> createNode(document, node, openQuest));
+            position(view.element(), "left", node.x() - offsetX);
+            position(view.element(), "top", node.y() - offsetY);
         }
     }
 
-    private void drawAtOverlayLayer(GuiGraphics graphics, Font font, int frameLeft, int frameTop, float scale,
-                                    int screenWidth, int screenHeight, QuestFlowchartLayout.Node hovered) {
-        int left = frameLeft + Math.round(LEFT * scale);
-        int top = frameTop + Math.round(TOP * scale);
-        int right = left + Math.round(WIDTH * scale);
-        int bottom = top + Math.round(HEIGHT * scale);
-        graphics.fill(0, 0, screenWidth, screenHeight, 0x99000000);
-        graphics.fill(left, top, right, bottom, 0xffe7d9b7);
-        graphics.fill(left, top, right, top + Math.max(1, Math.round(scale)), 0xff80543b);
-        graphics.fill(left, bottom - Math.max(1, Math.round(scale)), right, bottom, 0xff80543b);
-        graphics.fill(left, top, left + Math.max(1, Math.round(scale)), bottom, 0xff80543b);
-        graphics.fill(right - Math.max(1, Math.round(scale)), top, right, bottom, 0xff80543b);
-        graphics.drawString(font, Component.translatable("ui.portholequest.flowchart.title"),
-                left + Math.round(6 * scale), top + Math.round(6 * scale), 0xff423027, false);
-        drawCloseButton(graphics, font, left, top, scale);
-
-        int clipLeft = frameLeft + Math.round((LEFT + VIEW_LEFT) * scale);
-        int clipTop = frameTop + Math.round((TOP + VIEW_TOP) * scale);
-        int clipRight = clipLeft + Math.round(VIEW_WIDTH * scale);
-        int clipBottom = clipTop + Math.round(VIEW_HEIGHT * scale);
-        graphics.enableScissor(clipLeft, clipTop, clipRight, clipBottom);
-        graphics.pose().pushPose();
-        try {
-            graphics.pose().translate(clipLeft, clipTop, 1);
-            graphics.pose().scale(scale, scale, 1);
-            graphics.pose().translate(-scrollX, -scrollY, 0);
-            drawEdges(graphics, hovered);
-            graphics.flush();
-            drawNodes(graphics, font);
-        } finally {
-            // Item icons submit separate render batches; finish them while the canvas clip is active.
-            graphics.flush();
-            graphics.pose().popPose();
-            graphics.disableScissor();
+    private NodeView createNode(Document document, QuestFlowchartLayout.Node node, LongConsumer openQuest) {
+        var quest = node.quest();
+        Element element = append(document, nodesElement, "flowchart-node");
+        position(element, "width", QuestFlowchartLayout.NODE_WIDTH);
+        position(element, "height", QuestFlowchartLayout.NODE_HEIGHT);
+        element.setAttribute("data-quest-id", Long.toUnsignedString(quest.questId()));
+        element.setAttribute("data-state", stateName(quest.state()));
+        element.setAttribute("aria-label", quest.title());
+        element.setAttribute("role", "button");
+        element.setAttribute("aria-disabled", Boolean.toString(!quest.detailsAvailable()));
+        boolean cornerBadge = quest.state() == QuestLogSnapshot.QuestState.COMPLETED
+                || quest.state() == QuestLogSnapshot.QuestState.LOCKED
+                || quest.state() == QuestLogSnapshot.QuestState.REWARD;
+        Element slot = append(document, element, "journal-sprite flowchart-slot");
+        slot.setInlineStyleProperty("background-size", SLOT_BACKGROUND_SIZE);
+        slot.setInlineStyleProperty("background-position", SLOT_BACKGROUND_POSITION);
+        PreparedIcon prepared = icons.computeIfAbsent(quest.iconJson(), PreparedIcon::parse);
+        Element icon = prepared.createElement(document);
+        if (icon != null) {
+            icon.setAttribute("class", "flowchart-icon");
+            icon = element.appendChild(icon);
+            position(icon, "left", ICON_INSET);
+            position(icon, "top", ICON_INSET);
+            position(icon, "width", ICON_SIZE);
+            position(icon, "height", ICON_SIZE);
         }
-        graphics.pose().pushPose();
-        try {
-            // Item rendering adds its own depth. Scrollbars must remain above the whole canvas.
-            graphics.pose().translate(0, 0, 400);
-            drawScrollbars(graphics, left, top, scale);
-            graphics.flush();
-        } finally {
-            graphics.pose().popPose();
+        if (cornerBadge) append(document, element, "journal-sprite flowchart-badge");
+        if (quest.detailsAvailable()) {
+            element.addEventListener("click", event -> {
+                if (event instanceof MouseEvent mouse && mouse.button == 0 && !isDragging()) {
+                    pendingAction = () -> openQuest.accept(quest.questId());
+                }
+            });
         }
+        return new NodeView(element, node, icon == null ? prepared : null);
     }
 
-    private void drawEdges(GuiGraphics graphics, QuestFlowchartLayout.Node hovered) {
-        for (var edge : graph.edges()) drawEdge(graphics, edge, 0xff786953, 1);
-        if (hovered == null) return;
-        // Paint connected paths last so shared runs cannot cover the highlight.
-        for (var edge : graph.edges()) {
-            if (edge.from() == hovered || edge.to() == hovered) drawEdge(graphics, edge, 0xffd17824, 2);
+    private static Element append(Document document, Element parent, String cssClass) {
+        Element child = document.createElement("div");
+        child.setAttribute("class", cssClass);
+        return parent.appendChild(child);
+    }
+
+    private QuestFlowchartLayout.Node nodeAt(int mouseX, int mouseY) {
+        Document document = surface.document();
+        var local = document.guiToDocumentPosition(new Position(mouseX, mouseY));
+        return nodeFor(document.hitTest(local));
+    }
+
+    private QuestFlowchartLayout.Node nodeFor(Object target) {
+        if (!(target instanceof Element element)) return null;
+        Element node = element.closest(".flowchart-node");
+        if (node == null) return null;
+        return nodesById.get(Long.parseUnsignedLong(node.getAttribute("data-quest-id")));
+    }
+
+    private static boolean visible(QuestFlowchartLayout.Node node, int x, int y) {
+        return node.right() > x && node.x() < x + VIEW_WIDTH && node.bottom() > y && node.y() < y + VIEW_HEIGHT;
+    }
+
+    private void startDrag(DragTarget target, MouseEvent mouse) {
+        if (target != DragTarget.CANVAS) {
+            boolean horizontal = target == DragTarget.HORIZONTAL;
+            Scrollbar bar = horizontal ? horizontalScrollbar() : verticalScrollbar();
+            double position = horizontal ? mouse.clientX - VIEW_LEFT : mouse.clientY - VIEW_TOP;
+            if (position < bar.offset() || position >= bar.offset() + bar.thumbSize()) {
+                double value = bar.scrollDelta(position - bar.thumbSize() / 2);
+                if (horizontal) setScroll(value, scrollY);
+                else setScroll(scrollX, value);
+            }
         }
-    }
-
-    private void drawEdge(GuiGraphics graphics, QuestFlowchartLayout.PositionedEdge edge, int color, int thickness) {
-        var points = graph.route(edge);
-        for (int index = 1; index < points.size() - 1; index++) {
-            var from = points.get(index - 1);
-            var to = points.get(index);
-            graphics.fill(Math.min(from.x(), to.x()), Math.min(from.y(), to.y()),
-                    Math.max(from.x(), to.x()) + thickness, Math.max(from.y(), to.y()) + thickness, color);
-        }
-        var previous = points.get(points.size() - 2);
-        var last = points.getLast();
-        if (previous.y() == last.y()) {
-            drawHorizontalArrow(graphics, previous.x(), last.y(), last.x(), color, thickness);
-        } else {
-            drawVerticalArrow(graphics, last.x(), previous.y(), last.y(), color, thickness);
-        }
-    }
-
-    private static void drawHorizontalArrow(GuiGraphics graphics, int startX, int y, int endX, int color, int thickness) {
-        int arrowX = endX - 4;
-        graphics.fill(startX, y, arrowX, y + thickness, color);
-        graphics.fill(arrowX, y - 3, arrowX + 1, y - 2, color);
-        graphics.fill(arrowX + 1, y - 2, arrowX + 2, y - 1, color);
-        graphics.fill(arrowX + 2, y - 1, arrowX + 3, y + 1, color);
-        graphics.fill(arrowX + 1, y + 1, arrowX + 2, y + 2, color);
-        graphics.fill(arrowX, y + 2, arrowX + 1, y + 3, color);
-    }
-
-    private static void drawVerticalArrow(GuiGraphics graphics, int x, int startY, int endY, int color, int thickness) {
-        boolean pointsDown = endY > startY;
-        int tipY = endY;
-        int baseY = tipY + (pointsDown ? -4 : 4);
-        graphics.fill(x, Math.min(startY, baseY), x + thickness, Math.max(startY, baseY), color);
-        for (int offset = 1; offset <= 3; offset++) {
-            int y = tipY + (pointsDown ? -offset : offset);
-            graphics.fill(x - offset, y, x - offset + 1, y + 1, color);
-            graphics.fill(x + offset, y, x + offset + 1, y + 1, color);
-        }
-    }
-
-    private void drawNodes(GuiGraphics graphics, Font font) {
-        for (var node : graph.nodes()) {
-            graphics.fill(node.x(), node.y(), node.right(), node.bottom(), borderColor(node.quest().state()));
-            graphics.fill(node.x() + 2, node.y() + 2, node.right() - 2, node.bottom() - 2, 0xfff2e8d4);
-            if (!chapterQuestIds.contains(node.quest().questId())) drawExternalBorder(graphics, node);
-            icons.get(node.quest().iconJson()).draw(graphics,
-                    node.x() + (QuestFlowchartLayout.NODE_WIDTH - 16) / 2,
-                    node.y() + (QuestFlowchartLayout.NODE_HEIGHT - 16) / 2, 16, 16);
-        }
-    }
-
-    private static void drawExternalBorder(GuiGraphics graphics, QuestFlowchartLayout.Node node) {
-        // A distinct dashed outer rim identifies chapter scope; the inner rim keeps task status.
-        int color = 0xff8064ad;
-        graphics.fill(node.x(), node.y(), node.right(), node.y() + 1, 0xfff2e8d4);
-        graphics.fill(node.x(), node.bottom() - 1, node.right(), node.bottom(), 0xfff2e8d4);
-        graphics.fill(node.x(), node.y(), node.x() + 1, node.bottom(), 0xfff2e8d4);
-        graphics.fill(node.right() - 1, node.y(), node.right(), node.bottom(), 0xfff2e8d4);
-        for (int offset = 0; offset < QuestFlowchartLayout.NODE_WIDTH; offset += 6) {
-            int end = Math.min(offset + 4, QuestFlowchartLayout.NODE_WIDTH);
-            graphics.fill(node.x() + offset, node.y(), node.x() + end, node.y() + 1, color);
-            graphics.fill(node.x() + offset, node.bottom() - 1, node.x() + end, node.bottom(), color);
-            graphics.fill(node.x(), node.y() + offset, node.x() + 1, node.y() + end, color);
-            graphics.fill(node.right() - 1, node.y() + offset, node.right(), node.y() + end, color);
-        }
-    }
-
-    private void drawScrollbars(GuiGraphics graphics, int left, int top, float scale) {
-        int trackY = top + Math.round((HEIGHT - 5) * scale);
-        int trackX = left + Math.round((WIDTH - 5) * scale);
-        int hTrackLeft = left + Math.round(VIEW_LEFT * scale);
-        int hTrackRight = hTrackLeft + Math.round(VIEW_WIDTH * scale);
-        int vTrackTop = top + Math.round(VIEW_TOP * scale);
-        int vTrackBottom = vTrackTop + Math.round(VIEW_HEIGHT * scale);
-        if (maxScrollX() > 0) {
-            Scrollbar bar = horizontalScrollbar();
-            int width = Math.round((float) (bar.thumbSize() * scale));
-            int offset = Math.round((float) (bar.offset() * scale));
-            graphics.fill(hTrackLeft, trackY, hTrackRight, trackY + Math.max(1, Math.round(scale)), 0xffbda57f);
-            graphics.fill(hTrackLeft + offset, trackY - Math.round(scale), hTrackLeft + offset + width,
-                    trackY + Math.round(2 * scale), 0xff806d52);
-        }
-        if (maxScrollY() > 0) {
-            Scrollbar bar = verticalScrollbar();
-            int height = Math.round((float) (bar.thumbSize() * scale));
-            int offset = Math.round((float) (bar.offset() * scale));
-            graphics.fill(trackX, vTrackTop, trackX + Math.max(1, Math.round(scale)), vTrackBottom, 0xffbda57f);
-            graphics.fill(trackX - Math.round(scale), vTrackTop + offset, trackX + Math.round(2 * scale),
-                    vTrackTop + offset + height, 0xff806d52);
-        }
-    }
-
-    private static void drawCloseButton(GuiGraphics graphics, Font font, int left, int top, float scale) {
-        int x = left + Math.round((WIDTH - 19) * scale);
-        int y = top + Math.round(2 * scale);
-        int size = Math.round(15 * scale);
-        graphics.fill(x, y, x + size, y + size, 0xffd0bb95);
-        graphics.drawString(font, "x", x + Math.round(5 * scale), y + Math.round(3 * scale), 0xff423027, false);
-    }
-
-    private static String statusKey(QuestLogSnapshot.QuestState state) {
-        return switch (state) {
-            case REWARD -> "ui.portholequest.flowchart.state.reward";
-            case COMPLETED -> "ui.portholequest.flowchart.state.completed";
-            case STARTED -> "ui.portholequest.flowchart.state.started";
-            case AVAILABLE -> "ui.portholequest.flowchart.state.available";
-            case LOCKED -> "ui.portholequest.flowchart.state.locked";
-        };
-    }
-
-    private static int borderColor(QuestLogSnapshot.QuestState state) {
-        return switch (state) {
-            case REWARD -> 0xffc99b43;
-            case COMPLETED -> 0xff638b58;
-            case STARTED -> 0xff50879a;
-            case AVAILABLE -> 0xffa48a55;
-            case LOCKED -> 0xff776d68;
-        };
-    }
-
-    private boolean inViewport(double x, double y) {
-        return x >= VIEW_LEFT && x < VIEW_LEFT + VIEW_WIDTH && y >= VIEW_TOP && y < VIEW_TOP + VIEW_HEIGHT;
-    }
-
-    private DragTarget scrollbarAt(double x, double y) {
-        if (maxScrollX() > 0 && x >= VIEW_LEFT && x < VIEW_LEFT + VIEW_WIDTH
-                && y >= HEIGHT - 6 && y < HEIGHT - 2) return DragTarget.HORIZONTAL_SCROLLBAR;
-        if (maxScrollY() > 0 && y >= VIEW_TOP && y < VIEW_TOP + VIEW_HEIGHT
-                && x >= WIDTH - 6 && x < WIDTH - 2) return DragTarget.VERTICAL_SCROLLBAR;
-        return DragTarget.NONE;
+        dragTarget = target;
+        lastMouseX = surface.x(mouse.clientX);
+        lastMouseY = surface.y(mouse.clientY);
     }
 
     private Scrollbar horizontalScrollbar() {
-        return scrollbar(VIEW_WIDTH, contentWidth(), scrollX, 18);
+        return scrollbar(VIEW_WIDTH, contentWidth, scrollX, 18);
     }
 
     private Scrollbar verticalScrollbar() {
-        return scrollbar(VIEW_HEIGHT, contentHeight(), scrollY, 14);
+        return scrollbar(VIEW_HEIGHT, contentHeight, scrollY, 14);
     }
 
-    private static Scrollbar scrollbar(double length, double content, double scroll, double minimumThumb) {
-        double maxScroll = Math.max(0, content - length);
-        double thumbSize = maxScroll == 0 ? length : Math.max(minimumThumb, length * length / content);
+    private static Scrollbar scrollbar(int length, int content, double scroll, int minimumThumb) {
+        int maximumScroll = content - length;
+        double thumbSize = Math.max(minimumThumb, (double) length * length / content);
         double travel = length - thumbSize;
-        return new Scrollbar(thumbSize, maxScroll == 0 ? 0 : travel * scroll / maxScroll, travel, maxScroll);
+        return new Scrollbar(thumbSize, maximumScroll == 0 ? 0 : travel * scroll / maximumScroll, travel, maximumScroll);
     }
 
-    private record Scrollbar(double thumbSize, double offset, double travel, double maxScroll) {
-        double scrollDelta(double distance) { return travel > 0 ? distance * maxScroll / travel : 0; }
+    private static void position(Element element, String property, int value) {
+        element.setInlineStyleProperty(property, value + "px");
     }
 
-    private enum DragTarget { NONE, CANVAS, HORIZONTAL_SCROLLBAR, VERTICAL_SCROLLBAR }
-
-    private double contentWidth() {
-        return contentWidth;
+    private void redrawEdges(Long hover) {
+        int x = (int) Math.round(scrollX);
+        int y = (int) Math.round(scrollY);
+        if (x == drawnScrollX && y == drawnScrollY && Objects.equals(hover, drawnHover)) return;
+        drawnScrollX = x;
+        drawnScrollY = y;
+        drawnHover = hover;
+        canvas.clearSurfaceRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+        if (edgeArt == null) return;
+        canvas.renderOperation(graphics -> {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            for (EdgePath edge : edges) {
+                if (edge.visible(x, y)) edgeArt.draw(graphics, edge.points(), x, y, false);
+            }
+            if (hover == null) return;
+            // Paint incident edges last so shared runs also show the highlight.
+            for (EdgePath edge : edges) {
+                if ((edge.from() == hover || edge.to() == hover) && edge.visible(x, y)) {
+                    edgeArt.draw(graphics, edge.points(), x, y, true);
+                }
+            }
+        });
     }
 
-    private double contentHeight() {
-        return contentHeight;
+    private void drawScrollbars(GuiGraphics graphics) {
+        if (contentWidth == VIEW_WIDTH && contentHeight == VIEW_HEIGHT) return;
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(surface.x(0), surface.y(0), JournalDialogSurface.SCROLLBAR_Z);
+            pose.scale(surface.scale(), surface.scale(), 1);
+            if (contentHeight > VIEW_HEIGHT) {
+                Scrollbar bar = verticalScrollbar();
+                QuestLogView.drawScrollbarTrack(graphics, VIEW_LEFT + VIEW_WIDTH, VIEW_TOP,
+                        VIEW_TOP + VIEW_HEIGHT, VIEW_TOP + (int) Math.round(bar.offset()), (int) Math.round(bar.thumbSize()));
+            }
+            if (contentWidth > VIEW_WIDTH) {
+                Scrollbar bar = horizontalScrollbar();
+                pose.translate(VIEW_LEFT, VIEW_TOP + VIEW_HEIGHT + 2, 0);
+                pose.mulPose(Axis.ZP.rotationDegrees(-90));
+                QuestLogView.drawScrollbarTrack(graphics, 0, 0, VIEW_WIDTH,
+                        (int) Math.round(bar.offset()), (int) Math.round(bar.thumbSize()));
+            }
+        } finally {
+            pose.popPose();
+        }
     }
 
-    private double maxScrollX() { return Math.max(0, contentWidth() - VIEW_WIDTH); }
-    private double maxScrollY() { return Math.max(0, contentHeight() - VIEW_HEIGHT); }
-    private static double clamp(double value, double min, double max) { return Math.max(min, Math.min(max, value)); }
-
-    public enum ClickKind { CLOSE, CONSUMED, OPEN_QUEST }
-
-    public record ClickResult(ClickKind kind, long questId) {
+    private void drawNativeIcons(GuiGraphics graphics) {
+        if (visibleNodes.values().stream().noneMatch(view -> view.nativeIcon() != null)) return;
+        graphics.enableScissor(surface.x(VIEW_LEFT), surface.y(VIEW_TOP),
+                surface.x(VIEW_LEFT + VIEW_WIDTH), surface.y(VIEW_TOP + VIEW_HEIGHT));
+        try {
+            for (NodeView view : visibleNodes.values()) {
+                if (view.nativeIcon() == null) continue;
+                var node = view.node();
+                graphics.pose().pushPose();
+                try {
+                    graphics.pose().translate(surface.x(VIEW_LEFT + node.x() - drawnScrollX + ICON_INSET),
+                            surface.y(VIEW_TOP + node.y() - drawnScrollY + ICON_INSET), JournalDialogSurface.NATIVE_MEDIA_Z);
+                    graphics.pose().scale(surface.scale(), surface.scale(), 1);
+                    view.nativeIcon().draw(graphics, 0, 0, ICON_SIZE, ICON_SIZE);
+                } finally {
+                    graphics.pose().popPose();
+                }
+            }
+            graphics.flush();
+        } finally {
+            graphics.disableScissor();
+        }
     }
+
+    private static String stateName(QuestLogSnapshot.QuestState state) {
+        return state.name().toLowerCase(Locale.ROOT);
+    }
+
+    private record NodeView(Element element, QuestFlowchartLayout.Node node, PreparedIcon nativeIcon) {}
+
+    private record Scrollbar(double thumbSize, double offset, double travel, int maximumScroll) {
+        double scrollDelta(double distance) { return travel > 0 ? distance * maximumScroll / travel : 0; }
+    }
+
+    private record EdgePath(long from, long to, List<QuestFlowchartRouting.Point> points,
+                            int left, int top, int right, int bottom) {
+        static EdgePath of(QuestFlowchartLayout.PositionedEdge edge, List<QuestFlowchartRouting.Point> points) {
+            int left = Integer.MAX_VALUE;
+            int top = Integer.MAX_VALUE;
+            int right = Integer.MIN_VALUE;
+            int bottom = Integer.MIN_VALUE;
+            for (var point : points) {
+                left = Math.min(left, point.x());
+                top = Math.min(top, point.y());
+                right = Math.max(right, point.x());
+                bottom = Math.max(bottom, point.y());
+            }
+            return new EdgePath(edge.from().quest().questId(), edge.to().quest().questId(),
+                    points, left, top, right, bottom);
+        }
+
+        boolean visible(int x, int y) {
+            return right + ARROW_PADDING >= x && left - ARROW_PADDING < x + VIEW_WIDTH
+                    && bottom + ARROW_PADDING >= y && top - ARROW_PADDING < y + VIEW_HEIGHT;
+        }
+    }
+
+    private enum DragTarget { NONE, CANVAS, HORIZONTAL, VERTICAL }
 }

@@ -2,6 +2,7 @@ package ink.myumoon.portholequest.client.ui;
 
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.viewport.ApricityViewport;
 import com.sighs.apricityui.event.MouseEvent;
 import ink.myumoon.portholequest.Config;
 import ink.myumoon.portholequest.PortholeQuest;
@@ -266,11 +267,14 @@ public final class QuestLogView {
 
     /** Paint the journal scrollbar above AUI, whose scroll model still handles wheel and drag input. */
     public static void drawScrollbar(GuiGraphics graphics, Document document, String selector, int frameLeft, int frameTop) {
-        Element scrollable = document.querySelector(selector);
+        drawScrollbar(graphics, document.querySelector(selector), document.getViewport(), frameLeft, frameTop, 300);
+    }
+
+    static void drawScrollbar(GuiGraphics graphics, Element scrollable, ApricityViewport viewport,
+                              int frameLeft, int frameTop, int z) {
         if (scrollable == null || !scrollable.hasVerticalScrollRange()) return;
 
         var bounds = scrollable.getBoundingClientRect();
-        var viewport = document.getViewport();
         double viewHeight = scrollable.getClientHeight();
         double scrollRange = scrollable.scrollHeight - viewHeight;
         if (scrollRange <= 0) return;
@@ -292,29 +296,34 @@ public final class QuestLogView {
         var pose = graphics.pose();
         pose.pushPose();
         try {
-            pose.translate(frameLeft, frameTop, 300);
+            pose.translate(frameLeft, frameTop, z);
             pose.scale(viewport.renderScale(), viewport.renderScale(), 1);
-            var matrix = pose.last().pose();
-            var dots = graphics.bufferSource().getBuffer(RenderType.gui());
-            int dotX = trackX + 1;
-            int dotColor = 0xffc8b692;
-            for (int y = trackTop; y < trackBottom; y += 2) {
-                if (y >= thumbTop && y < thumbTop + thumbHeight) continue;
-                dots.addVertex(matrix, dotX, y, 0).setColor(dotColor);
-                dots.addVertex(matrix, dotX, y + 1, 0).setColor(dotColor);
-                dots.addVertex(matrix, dotX + 1, y + 1, 0).setColor(dotColor);
-                dots.addVertex(matrix, dotX + 1, y, 0).setColor(dotColor);
-            }
-            graphics.bufferSource().endBatch(RenderType.gui());
-            // The middle atlas row repeats while the one-pixel caps keep their original size.
-            graphics.blit(ATLAS, trackX, thumbTop, SCROLLBAR_WIDTH, 1, 36, 42, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
-            graphics.blit(ATLAS, trackX, thumbTop + 1, SCROLLBAR_WIDTH, thumbHeight - 2,
-                    36, 43, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
-            graphics.blit(ATLAS, trackX, thumbTop + thumbHeight - 1, SCROLLBAR_WIDTH, 1,
-                    36, 49, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
+            drawScrollbarTrack(graphics, trackX, trackTop, trackBottom, thumbTop, thumbHeight);
         } finally {
             pose.popPose();
         }
+    }
+
+    static void drawScrollbarTrack(GuiGraphics graphics, int trackX, int trackTop, int trackBottom, int thumbTop,
+                                   int thumbHeight) {
+        var matrix = graphics.pose().last().pose();
+        var dots = graphics.bufferSource().getBuffer(RenderType.gui());
+        int dotX = trackX + 1;
+        int dotColor = 0xffc8b692;
+        for (int y = trackTop; y < trackBottom; y += 2) {
+            if (y >= thumbTop && y < thumbTop + thumbHeight) continue;
+            dots.addVertex(matrix, dotX, y, 0).setColor(dotColor);
+            dots.addVertex(matrix, dotX, y + 1, 0).setColor(dotColor);
+            dots.addVertex(matrix, dotX + 1, y + 1, 0).setColor(dotColor);
+            dots.addVertex(matrix, dotX + 1, y, 0).setColor(dotColor);
+        }
+        graphics.bufferSource().endBatch(RenderType.gui());
+        // The middle atlas row repeats while the one-pixel caps keep their original size.
+        graphics.blit(ATLAS, trackX, thumbTop, SCROLLBAR_WIDTH, 1, 36, 42, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
+        graphics.blit(ATLAS, trackX, thumbTop + 1, SCROLLBAR_WIDTH, thumbHeight - 2,
+                36, 43, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
+        graphics.blit(ATLAS, trackX, thumbTop + thumbHeight - 1, SCROLLBAR_WIDTH, 1,
+                36, 49, SCROLLBAR_WIDTH, 1, ATLAS_WIDTH, ATLAS_HEIGHT);
     }
 
     public record HoverTarget(QuestLogSnapshot.Entry entry, String fullTitle, Element title) {}

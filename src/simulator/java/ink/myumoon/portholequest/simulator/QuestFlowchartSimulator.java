@@ -139,14 +139,6 @@ public final class QuestFlowchartSimulator {
         var edges = graph.edges().stream().map(edge -> new Route(edge.from().quest().title(), edge.to().quest().title(),
                 graph.route(edge))).toList();
         var result = new LinkedHashMap<String, Object>(geometry);
-        result.put("nodeWidth", QuestFlowchartLayout.NODE_WIDTH);
-        result.put("nodeHeight", QuestFlowchartLayout.NODE_HEIGHT);
-        // Match the dialog's actual clip and content-bound clamping (layout anchor uses 300 units).
-        int contentWidth = graph.nodes().stream().mapToInt(QuestFlowchartLayout.Node::right).max().orElse(280) + 12;
-        int contentHeight = graph.nodes().stream().mapToInt(QuestFlowchartLayout.Node::bottom).max().orElse(162) + 12;
-        result.put("viewport", Map.of("x", Math.min(graph.initialScrollX(), Math.max(0, contentWidth - 292)),
-                "y", Math.min(graph.initialScrollY(), Math.max(0, contentHeight - QuestFlowchartLayout.VIEWPORT_HEIGHT)),
-                "width", 292, "height", QuestFlowchartLayout.VIEWPORT_HEIGHT));
         result.put("elapsedMs", elapsed);
         result.put("issues", diagnose(edges, nodes));
         result.put("inputNodes", ids.size());

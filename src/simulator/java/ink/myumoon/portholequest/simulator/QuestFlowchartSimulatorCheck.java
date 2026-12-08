@@ -176,8 +176,7 @@ public final class QuestFlowchartSimulatorCheck {
     }
 
     private static void checkPerformanceReplay() {
-        // Captured before the allocation optimization. Preserve every node and
-        // route, including this deliberately difficult graph's existing defects.
+        // Record exact 28px geometry for the deliberately difficult random fixture.
         var result = QuestFlowchartSimulator.layout(QuestFlowchartSimulator.randomCase(42, 40));
         var geometry = new StringBuilder("size|").append(result.get("width")).append('|').append(result.get("height")).append('\n');
         for (Object value : (List<?>) result.get("nodes")) {
@@ -198,12 +197,12 @@ public final class QuestFlowchartSimulatorCheck {
         try {
             String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                     .digest(geometry.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            require(digest.equals("98b8cb1d00c1503977eeb2f483d98003e36c2a0a6a68cdc4c70e87eb6519b545"),
-                    "random-40 keeps its original node coordinates and every route point: " + digest);
+            require(digest.equals("90d34766d9afe26a58d573aaaeba23de1079f0b8c796a58d2b6c4dd700827cd2"),
+                    "random-40 keeps its 28px node coordinates and route points: " + digest);
         } catch (java.security.NoSuchAlgorithmException exception) {
             throw new AssertionError(exception);
         }
-        System.out.println("random-40 pre-optimization geometry replay PASS");
+        System.out.println("random-40 geometry replay PASS");
     }
 
     private static void checkRoutePlanning() {
@@ -245,7 +244,7 @@ public final class QuestFlowchartSimulatorCheck {
         var entries = ids.stream().map(id -> new QuestLogSnapshot.Entry(id, id, 100, "任务 " + id,
                 false, false, false, true, 0, false, false)).toList();
         var chapter = new QuestLogSnapshot.Chapter(100, 10, "Game fixture", entries);
-        Map<?, ?> baseline = null;
+        var baselineByEntry = new LinkedHashMap<Boolean, Map<?, ?>>();
         for (int mode = 0; mode < 3; mode++) {
             final int relationMode = mode;
             var quests = ids.stream().map(id -> new QuestLogSnapshot.GraphQuest(id, 100, 10, "任务 " + id,
@@ -262,12 +261,13 @@ public final class QuestFlowchartSimulatorCheck {
                 var replay = QuestFlowchartCase.capture(snapshot, 100, graph);
                 var expected = (Map<?, ?>) replay.get("result");
                 var actual = QuestFlowchartSimulator.layout(replay.get("source").toString());
-                for (String key : List.of("nodes", "edges", "width", "height", "revision")) {
+                for (Object key : expected.keySet()) {
                     require(expected.get(key).equals(actual.get(key)),
                             "Game replay preserves " + key + " for relation mode=" + mode);
                 }
-                if (baseline == null) baseline = expected;
-                require(baseline.equals(expected), "Dependency/dependant traversal order cannot change geometry");
+                var baseline = baselineByEntry.putIfAbsent(focused, expected);
+                require(baseline == null || baseline.equals(expected),
+                        "Dependency/dependant traversal order cannot change geometry or initial viewport");
             }
         }
         System.out.println("Game/simulator replay parity PASS: task IDs, stable order, relation order, both entry points");

@@ -1,40 +1,57 @@
 package ink.myumoon.portholequest.client.ui;
 
+import com.sighs.apricityui.event.MouseEvent;
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Position;
+import com.sighs.apricityui.render.Drawer;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
 
-/** A journal-owned modal; it does not create a nested Minecraft Screen. */
+/** AUI owns the reader surface; the quest data and navigation state stay with the journal. */
 public final class DescriptionDialog {
-    private static final int WIDTH = 205;
-    private static final int HEIGHT = 220;
-    private static final int LEFT = (336 - WIDTH) / 2;
-    private static final int TOP = (208 - HEIGHT) / 2;
-    private static final int TEXT_LEFT = LEFT + 9;
-    private static final int TEXT_TOP = TOP + 27;
-    private static final int TEXT_WIDTH = WIDTH - 18;
-    private static final int TEXT_HEIGHT = 155;
-    private static final int TITLE_LEFT = 8;
-    private static final int TITLE_RIGHT = WIDTH - 22;
+    private static final String PAGE_PATH = "screens/quest_description.html";
+    private static final int TITLE_WIDTH = 170;
+    private static final int TEXT_WIDTH = 181;
+    private static final int LINE_HEIGHT = 9;
+    private static final int TEXT_COLOR = 0xff423027;
 
     private final long questId;
     private final String questTitle;
     private final QuestLogSnapshot.Description description;
     private final long openedAt = System.currentTimeMillis();
+    private final Map<Element, Style> styles = new HashMap<>();
+    private final List<NativeMedia> nativeMedia = new ArrayList<>();
+    private JournalDialogSurface surface;
+    private long generation = -1;
+    private Element title;
+    private Element content;
+    private Element pageElement;
+    private Element previous;
+    private Element next;
+    private Element pageNumber;
+    private int titleOverflow;
+    private int titleOffset;
     private int page;
     private double scroll;
-    private double contentHeight;
-    private List<PlacedText> placedText = List.of();
-    private List<PlacedImage> placedImages = List.of();
+    private boolean pageDirty = true;
     private Style hoveredStyle;
+    private ClickEvent hoveredLink;
+    private Runnable pendingAction;
 
     public DescriptionDialog(long questId, String questTitle, QuestLogSnapshot.Description description) {
         this(questId, questTitle, description, null);
@@ -45,35 +62,20 @@ public final class DescriptionDialog {
         this.questTitle = questTitle;
         this.description = description;
         if (state != null && state.questId() == questId) {
-            page = clamp(state.page(), 0, Math.max(0, description.pages().size() - 1));
-            scroll = Math.max(0, state.scroll());
+            page = Math.clamp(state.page(), 0, pageCount() - 1);
+            scroll = state.scroll();
         }
-        preparePage(Minecraft.getInstance().font);
     }
 
-    public long questId() {
-        return questId;
-    }
+    public long questId() { return questId; }
 
-    public int page() {
-        return page;
-    }
-
-    public double scroll() {
-        return scroll;
+    public boolean matches(String title, QuestLogSnapshot.Description updated) {
+        return questTitle.equals(title) && description.equals(updated);
     }
 
     public State state() {
+        captureScroll();
         return new State(questId, page, scroll);
-    }
-
-    public void refreshResources(Font font) {
-        hoveredStyle = null;
-        preparePage(font);
-    }
-
-    public void scroll(double amount) {
-        scroll = clamp(scroll - amount * 18, 0, Math.max(0, contentHeight - TEXT_HEIGHT));
     }
 
     public void page(int delta) {
@@ -81,252 +83,306 @@ public final class DescriptionDialog {
     }
 
     public void pageTo(int pageIndex) {
-        int next = clamp(pageIndex, 0, Math.max(0, description.pages().size() - 1));
-        if (next != page) {
-            page = next;
-            scroll = 0;
-            hoveredStyle = null;
-            preparePage(Minecraft.getInstance().font);
-            JournalSounds.paper();
+        int nextPage = Math.clamp(pageIndex, 0, pageCount() - 1);
+        if (nextPage == page) return;
+        page = nextPage;
+        scroll = 0;
+        pageDirty = true;
+        resetInput();
+        JournalSounds.paper();
+    }
+
+    public void refreshResources() {
+        captureScroll();
+        pageDirty = true;
+        resetInput();
+        if (surface != null) surface.document().invalidateFontMetrics();
+    }
+
+    public void close() {
+        if (surface != null) surface.close();
+        surface = null;
+    }
+
+    public void resetInput() {
+        pendingAction = null;
+        if (!isBound()) return;
+        content.handleScrollbarMouseUp(null);
+        surface.document().setPressedElement(null);
+        setHoveredStyle(null);
+    }
+
+    public boolean isScrolling() {
+        if (surface == null) return false;
+        return !isBound() || pageDirty || surface.document().hasPendingRenderState()
+                || content.isScrollbarInteractionActive()
+                || Math.abs(content.getScrollTop() - content.getTargetScrollTop()) > 0.01;
+    }
+
+    public void dispatch(MouseEvent event, int width, int height, Runnable close, Consumer<Style> openLink) {
+        prepare(width, height, close, openLink);
+        surface.dispatch(event);
+        Runnable action = pendingAction;
+        pendingAction = null;
+        if (action != null) action.run();
+    }
+
+    public void draw(GuiGraphics graphics, int width, int height, int mouseX, int mouseY,
+                     Runnable close, Consumer<Style> openLink) {
+        prepare(width, height, close, openLink);
+        int offset = DetailHeaderView.marqueeOffset(titleOverflow, Math.max(0, System.currentTimeMillis() - openedAt));
+        if (offset != titleOffset) {
+            titleOffset = offset;
+            title.setInlineStyleProperty("left", -offset + "px");
+        }
+        surface.draw(graphics);
+        captureScroll();
+        setHoveredStyle(styleAt(mouseX, mouseY));
+        if (!nativeMedia.isEmpty()) drawNativeMedia(graphics);
+        QuestLogView.drawScrollbar(graphics, content, surface.document().getViewport(),
+                surface.x(0), surface.y(0), JournalDialogSurface.SCROLLBAR_Z);
+    }
+
+    public Style hoveredStyle() { return hoveredStyle; }
+
+    private void prepare(int width, int height, Runnable close, Consumer<Style> openLink) {
+        if (surface == null) surface = new JournalDialogSurface(PAGE_PATH);
+        surface.updateTransform(width, height);
+        Document document = surface.document();
+        if (!isBound()) {
+            title = document.querySelector("#description-title");
+            content = document.querySelector("#description-content");
+            pageElement = document.querySelector("#description-page");
+            previous = document.querySelector("#description-previous");
+            next = document.querySelector("#description-next");
+            pageNumber = document.querySelector("#description-page-number");
+            title.setTextContent(questTitle);
+            titleOffset = 0;
+            onClick(document.querySelector("#description-close"), close);
+            onClick(previous, () -> page(-1));
+            onClick(next, () -> page(1));
+            generation = document.getRefreshGeneration();
+            pageDirty = true;
+        }
+        if (pageDirty) {
+            Font font = Minecraft.getInstance().font;
+            titleOverflow = Math.max(0, font.width(questTitle) - TITLE_WIDTH);
+            rebuildPage(document, font, openLink);
+            pageDirty = false;
+            restoreScroll(document);
         }
     }
 
-    public void draw(GuiGraphics graphics, Font font, int frameLeft, int frameTop, float scale,
-                     int screenWidth, int screenHeight) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(0, 0, 600);
-        try {
-            drawAtOverlayLayer(graphics, font, frameLeft, frameTop, scale, screenWidth, screenHeight);
-        } finally {
-            graphics.pose().popPose();
-        }
+    private boolean isBound() {
+        return surface != null && surface.document().isCurrentGeneration(generation);
     }
 
-    private void drawAtOverlayLayer(GuiGraphics graphics, Font font, int frameLeft, int frameTop, float scale,
-                                    int screenWidth, int screenHeight) {
-        graphics.fill(0, 0, screenWidth, screenHeight, 0x99000000);
-        int x = frameLeft + Math.round(LEFT * scale);
-        int y = frameTop + Math.round(TOP * scale);
-        int w = Math.round(WIDTH * scale);
-        int h = Math.round(HEIGHT * scale);
-        graphics.fill(x, y, x + w, y + h, 0xffeee2c5);
-        graphics.fill(x, y, x + w, y + Math.max(1, Math.round(scale)), 0xff80543b);
-        graphics.fill(x, y + h - Math.max(1, Math.round(scale)), x + w, y + h, 0xff80543b);
-        graphics.fill(x, y, x + Math.max(1, Math.round(scale)), y + h, 0xff80543b);
-        graphics.fill(x + w - Math.max(1, Math.round(scale)), y, x + w, y + h, 0xff80543b);
-        int titleX = x + Math.round(TITLE_LEFT * scale);
-        int titleY = y + Math.round(8 * scale);
-        int titleWidth = Math.round((TITLE_RIGHT - TITLE_LEFT) * scale);
-        int titleOverflow = Math.max(0, font.width(questTitle) - TITLE_RIGHT + TITLE_LEFT);
-        int titleOffset = DetailHeaderView.marqueeOffset(titleOverflow,
-                Math.max(0, System.currentTimeMillis() - openedAt));
-        graphics.enableScissor(titleX, y, titleX + titleWidth, y + Math.round(22 * scale));
-        try {
-            graphics.drawString(font, Component.literal(questTitle), titleX - Math.round(titleOffset * scale),
-                    titleY, 0xff423027, false);
-        } finally {
-            graphics.disableScissor();
-        }
-
-        int clipLeft = frameLeft + Math.round(TEXT_LEFT * scale);
-        int clipTop = frameTop + Math.round(TEXT_TOP * scale);
-        int clipRight = clipLeft + Math.round(TEXT_WIDTH * scale);
-        int clipBottom = clipTop + Math.round(TEXT_HEIGHT * scale);
-        graphics.enableScissor(clipLeft, clipTop, clipRight, clipBottom);
-        graphics.pose().pushPose();
-        try {
-            int textOriginX = frameLeft + Math.round(TEXT_LEFT * scale);
-            int textOriginY = frameTop + Math.round(TEXT_TOP * scale);
-            double currentScroll = scroll;
-            graphics.pose().translate(textOriginX, textOriginY, 1);
-            graphics.pose().scale(scale, scale, 1);
-            renderPage(graphics, font, scale, textOriginX, textOriginY, currentScroll);
-        } finally {
-            graphics.pose().popPose();
-            graphics.disableScissor();
-        }
-
-        String pageLabel = Component.translatable("ui.portholequest.description_page", page + 1,
-                Math.max(1, description.pages().size())).getString();
-        graphics.drawString(font, pageLabel, x + Math.round(8 * scale), y + h - Math.round(17 * scale),
-                0xff776c60, false);
-        drawButton(graphics, font, x + Math.round(116 * scale), y + h - Math.round(20 * scale),
-                Math.round(34 * scale), Math.round(14 * scale), "<", page > 0);
-        drawButton(graphics, font, x + Math.round(153 * scale), y + h - Math.round(20 * scale),
-                Math.round(34 * scale), Math.round(14 * scale), ">", page + 1 < description.pages().size());
-        drawButton(graphics, font, x + w - Math.round(18 * scale), y + Math.round(3 * scale),
-                Math.round(14 * scale), Math.round(14 * scale), "x", true);
+    private void onClick(Element element, Runnable action) {
+        element.addEventListener("click", event -> {
+            if (event instanceof MouseEvent mouse && mouse.button == 0) pendingAction = action;
+        });
     }
 
-    private void preparePage(Font font) {
-        var parts = currentParts();
-        var text = new ArrayList<PlacedText>();
-        var images = new ArrayList<PlacedImage>();
-        var textRun = new ArrayList<QuestLogSnapshot.DescriptionPart>();
-        double y = 0;
-        for (var part : parts) {
-            if (part.kind() == QuestLogSnapshot.DescriptionPart.Kind.TEXT) {
-                textRun.add(part);
-            } else {
-                y = prepareTextRun(font, text, textRun, y);
-                int drawWidth = Math.max(1, part.imageWidth());
-                int drawHeight = Math.max(1, part.imageHeight());
-                int x = 0;
-                if (part.imageFit()) {
-                    double fitScale = (double) TEXT_WIDTH / drawWidth;
-                    drawWidth = TEXT_WIDTH;
-                    drawHeight = Math.max(1, (int) (drawHeight * fitScale));
+    private void rebuildPage(Document document, Font font, Consumer<Style> openLink) {
+        styles.clear();
+        nativeMedia.clear();
+        hoveredStyle = null;
+        hoveredLink = null;
+        pageElement.replaceChildren();
+        var text = new ArrayList<QuestLogSnapshot.DescriptionPart>();
+        int y = 0;
+        if (!description.pages().isEmpty()) {
+            for (var part : description.pages().get(page).parts()) {
+                if (part.kind() == QuestLogSnapshot.DescriptionPart.Kind.TEXT) {
+                    text.add(part);
                 } else {
-                    x = switch (part.imageAlign()) {
-                        case "LEFT" -> 0;
-                        case "RIGHT" -> TEXT_WIDTH - drawWidth;
-                        default -> (TEXT_WIDTH - drawWidth) / 2;
-                    };
+                    y = appendText(document, font, text, y, openLink);
+                    y = appendImage(document, part, y);
                 }
-                images.add(new PlacedImage(PreparedIcon.parse(part.imageIconJson()), x, y, drawWidth, drawHeight));
-                y += drawHeight + 3;
             }
         }
-        y = prepareTextRun(font, text, textRun, y);
-        contentHeight = y;
-        scroll = clamp(scroll, 0, Math.max(0, contentHeight - TEXT_HEIGHT));
-        placedText = List.copyOf(text);
-        placedImages = List.copyOf(images);
+        y = appendText(document, font, text, y, openLink);
+        pageElement.setInlineStyleProperty("height", y + "px");
+        previous.setInlineStyleProperty("display", page > 0 ? "block" : "none");
+        next.setInlineStyleProperty("display", page + 1 < pageCount() ? "block" : "none");
+        pageNumber.setTextContent(Component.translatable("ui.portholequest.description_page", page + 1, pageCount()).getString());
+        previous.setAttribute("aria-label", Component.translatable("ui.portholequest.description_previous_page").getString());
+        next.setAttribute("aria-label", Component.translatable("ui.portholequest.description_next_page").getString());
+        document.querySelector("#description-close").setAttribute("aria-label",
+                Component.translatable("ui.portholequest.description_close").getString());
     }
 
-    private static double prepareTextRun(Font font, List<PlacedText> placements,
-                                         List<QuestLogSnapshot.DescriptionPart> parts, double y) {
+    private int appendText(Document document, Font font, List<QuestLogSnapshot.DescriptionPart> parts,
+                           int y, Consumer<Style> openLink) {
         if (parts.isEmpty()) return y;
         Component component = DescriptionTextLayout.compose(parts);
         parts.clear();
-        List<FormattedCharSequence> lines = DescriptionTextLayout.wrap(component, font, TEXT_WIDTH);
-        if (lines.isEmpty()) return y;
-        placements.add(new PlacedText(lines, y));
-        return y + lines.size() * 9;
+        for (var line : DescriptionTextLayout.wrap(component, font, TEXT_WIDTH)) {
+            appendLine(document, font, line, y, openLink);
+            y += LINE_HEIGHT;
+        }
+        return y;
     }
 
-    private void renderPage(GuiGraphics graphics, Font font, float scale, int textOriginX, int textOriginY,
-                            double currentScroll) {
-        for (var placed : placedText) {
-            for (int lineIndex = 0; lineIndex < placed.lines().size(); lineIndex++) {
+    private void appendLine(Document document, Font font, FormattedCharSequence line, int y, Consumer<Style> openLink) {
+        Element row = append(pageElement, document.createElement("div"), "description-line");
+        row.setInlineStyleProperty("top", y + "px");
+        var runs = new ArrayList<TextRun>();
+        line.accept((index, style, codePoint) -> {
+            if (runs.isEmpty() || !runs.getLast().style().equals(style)) {
+                runs.add(new TextRun(style, new StringBuilder()));
+            }
+            runs.getLast().text().appendCodePoint(codePoint);
+            return true;
+        });
+        // Minecraft keeps control of glyph effects and custom font providers that CSS cannot reproduce.
+        boolean nativeLine = font.isBidirectional() || runs.stream().anyMatch(run -> run.style().isObfuscated()
+                || !Style.DEFAULT_FONT.equals(run.style().getFont())
+                || java.text.Bidi.requiresBidi(run.text().toString().toCharArray(), 0, run.text().length()));
+        if (nativeLine) {
+            nativeMedia.add(new NativeMedia(row, graphics -> graphics.drawString(font,
+                    DescriptionTextLayout.highlightLink(line, hoveredLink), 0, 0, TEXT_COLOR, false)));
+        }
+        int x = 0;
+        for (var run : runs) {
+            Style style = run.style();
+            String text = run.text().toString();
+            int runWidth = font.width(Component.literal(text).withStyle(style));
+            Element span = append(row, document.createElement("span"), "description-run");
+            place(span, x, 0, runWidth, LINE_HEIGHT);
+            if (!nativeLine) {
+                span.setTextContent(text);
+                applyTextStyle(span, style, false);
+            }
+            if (style.getHoverEvent() != null || style.getClickEvent() != null) styles.put(span, style);
+            if (style.getClickEvent() != null) {
+                span.getClassList().add("description-link");
+                onClick(span, () -> openLink.accept(style));
+            }
+            x += runWidth;
+        }
+    }
+
+    private static void applyTextStyle(Element span, Style style, boolean highlighted) {
+        if (style.getColor() != null || highlighted) {
+            int color = highlighted ? 0xffff55 : style.getColor().getValue();
+            span.setInlineStyleProperty("color", String.format(Locale.ROOT, "#%06x", color));
+        } else {
+            span.setInlineStyleProperty("color", "inherit");
+        }
+        if (style.isBold()) span.setInlineStyleProperty("font-weight", "700");
+        if (style.isItalic()) span.setInlineStyleProperty("font-style", "italic");
+        String decoration = highlighted || style.isUnderlined() ? "underline" : "none";
+        if (style.isStrikethrough()) decoration = decoration.equals("none") ? "line-through" : decoration + " line-through";
+        span.setInlineStyleProperty("text-decoration", decoration);
+    }
+
+    private int appendImage(Document document, QuestLogSnapshot.DescriptionPart part, int y) {
+        int width = Math.max(1, part.imageWidth());
+        int height = Math.max(1, part.imageHeight());
+        int x = 0;
+        if (part.imageFit()) {
+            height = Math.max(1, (int) (height * ((double) TEXT_WIDTH / width)));
+            width = TEXT_WIDTH;
+        } else {
+            x = switch (part.imageAlign()) {
+                case "LEFT" -> 0;
+                case "RIGHT" -> TEXT_WIDTH - width;
+                default -> (TEXT_WIDTH - width) / 2;
+            };
+        }
+        PreparedIcon icon = PreparedIcon.parse(part.imageIconJson());
+        Element image = icon.createElement(document);
+        boolean nativeImage = image == null;
+        Element attached = append(pageElement, nativeImage ? document.createElement("div") : image, "description-image");
+        place(attached, x, y, width, height);
+        if (nativeImage) {
+            int drawWidth = width;
+            int drawHeight = height;
+            nativeMedia.add(new NativeMedia(attached, graphics -> icon.draw(graphics, 0, 0, drawWidth, drawHeight)));
+        }
+        return y + height + 3;
+    }
+
+    private static Element append(Element parent, Element element, String cssClass) {
+        element.setAttribute("class", cssClass);
+        return parent.appendChild(element);
+    }
+
+    private static void place(Element element, int x, int y, int width, int height) {
+        element.setInlineStyleProperty("left", x + "px");
+        element.setInlineStyleProperty("top", y + "px");
+        element.setInlineStyleProperty("width", width + "px");
+        element.setInlineStyleProperty("height", height + "px");
+    }
+
+    private int pageCount() { return Math.max(1, description.pages().size()); }
+
+    private void captureScroll() {
+        if (isBound() && !pageDirty) scroll = Math.max(0, content.getScrollTop());
+    }
+
+    private void restoreScroll(Document document) {
+        document.commitRenderState();
+        double limit = Math.max(0, content.scrollHeight - content.getClientHeight());
+        scroll = Math.clamp(scroll, 0, limit);
+        content.scrollTop = scroll;
+        content.getLayout().invalidateScrollVersion();
+        document.markDirty(content, Drawer.REPAINT | Drawer.HITTEST);
+        content.setScrollTop(scroll);
+    }
+
+    private Style styleAt(int mouseX, int mouseY) {
+        if (content.isScrollbarInteractionActive()) return null;
+        Document document = surface.document();
+        var local = document.guiToDocumentPosition(new Position(mouseX, mouseY));
+        return styles.get(document.hitTest(local));
+    }
+
+    private void setHoveredStyle(Style style) {
+        hoveredStyle = style;
+        ClickEvent link = style == null ? null : style.getClickEvent();
+        if (Objects.equals(hoveredLink, link)) return;
+        ClickEvent previousLink = hoveredLink;
+        hoveredLink = link;
+        styles.forEach((element, runStyle) -> {
+            ClickEvent click = runStyle.getClickEvent();
+            if (click != null && (click.equals(previousLink) || click.equals(link))) {
+                applyTextStyle(element, runStyle, click.equals(link));
+            }
+        });
+    }
+
+    private void drawNativeMedia(GuiGraphics graphics) {
+        var clip = content.getBoundingClientRect();
+        graphics.enableScissor(surface.x(clip.left), surface.y(clip.top),
+                surface.x(clip.left + TEXT_WIDTH), surface.y(clip.bottom));
+        try {
+            for (var part : nativeMedia) {
+                var bounds = part.element().getBoundingClientRect();
+                if (bounds.bottom <= clip.top || bounds.top >= clip.bottom) continue;
                 graphics.pose().pushPose();
                 try {
-                    graphics.pose().translate(0, placed.y() - currentScroll + lineIndex * 9, 0);
-                    FormattedCharSequence line = DescriptionTextLayout.highlightLink(placed.lines().get(lineIndex),
-                            hoveredStyle == null ? null : hoveredStyle.getClickEvent());
-                    graphics.drawString(font, line, 0, 0, 0xff423027, false);
+                    graphics.pose().translate(surface.x(bounds.left), surface.y(bounds.top), JournalDialogSurface.NATIVE_MEDIA_Z);
+                    graphics.pose().scale(surface.scale(), surface.scale(), 1);
+                    part.draw().accept(graphics);
                 } finally {
                     graphics.pose().popPose();
                 }
             }
-        }
-        for (var image : placedImages) {
-            int targetX = Math.round(textOriginX + image.x() * scale);
-            int targetY = Math.round(textOriginY + (float) (image.y() - currentScroll) * scale);
-            graphics.pose().pushPose();
-            try {
-                graphics.pose().translate((targetX - textOriginX) / scale, (targetY - textOriginY) / scale, 0);
-                image.icon().draw(graphics, 0, 0, image.width(), image.height());
-            } finally {
-                graphics.pose().popPose();
-            }
+        } finally {
+            graphics.disableScissor();
         }
     }
 
-    public Style styleAt(double mouseX, double mouseY, int frameLeft, int frameTop, float scale) {
-        double textOriginX = frameLeft + Math.round(TEXT_LEFT * scale);
-        double textOriginY = frameTop + Math.round(TEXT_TOP * scale);
-        double x = (mouseX - textOriginX) / scale;
-        double visibleY = (mouseY - textOriginY) / scale;
-        if (x < 0 || x >= TEXT_WIDTH || visibleY < 0 || visibleY >= TEXT_HEIGHT) return null;
-        double y = visibleY + scroll;
-        for (var placed : placedText) {
-            int height = Math.max(1, placed.lines().size()) * 9;
-            if (y < placed.y() || y >= placed.y() + height) continue;
-            int row = (int) ((y - placed.y()) / 9);
-            return DescriptionTextLayout.styleAtWidth(placed.lines().get(row), x, Minecraft.getInstance().font);
-        }
-        return null;
-    }
+    private record TextRun(Style style, StringBuilder text) {}
 
-    public void setHoveredStyle(Style style) {
-        hoveredStyle = style != null && style.getClickEvent() != null ? style : null;
-    }
-
-    public Component controlTooltipAt(double mouseX, double mouseY, int frameLeft, int frameTop, float scale) {
-        double x = (mouseX - frameLeft) / scale;
-        double y = (mouseY - frameTop) / scale;
-        if (x >= LEFT + WIDTH - 18 && x < LEFT + WIDTH - 4 && y >= TOP + 3 && y < TOP + 17) {
-            return Component.translatable("ui.portholequest.description_close");
-        }
-        if (y >= TOP + HEIGHT - 20 && y < TOP + HEIGHT - 6) {
-            if (x >= LEFT + 116 && x < LEFT + 150 && page > 0) {
-                return Component.translatable("ui.portholequest.description_previous_page");
-            }
-            if (x >= LEFT + 153 && x < LEFT + 187 && page + 1 < description.pages().size()) {
-                return Component.translatable("ui.portholequest.description_next_page");
-            }
-        }
-        return null;
-    }
-
-    public ClickResult mouseClicked(double mouseX, double mouseY, int button, int frameLeft, int frameTop, float scale) {
-        if (button != 0) return ClickResult.NONE;
-        double x = (mouseX - frameLeft) / scale;
-        double y = (mouseY - frameTop) / scale;
-        if (x >= LEFT + WIDTH - 18 && x < LEFT + WIDTH - 4 && y >= TOP + 3 && y < TOP + 17) {
-            return ClickResult.CLOSE;
-        }
-        if (y >= TOP + HEIGHT - 20 && y < TOP + HEIGHT - 6) {
-            if (x >= LEFT + 116 && x < LEFT + 150) {
-                page(-1);
-                return ClickResult.CONTROL;
-            }
-            if (x >= LEFT + 153 && x < LEFT + 187) {
-                page(1);
-                return ClickResult.CONTROL;
-            }
-        }
-        return ClickResult.NONE;
-    }
-
-    private List<QuestLogSnapshot.DescriptionPart> currentParts() {
-        if (description.pages().isEmpty()) return List.of();
-        return description.pages().get(Math.min(page, description.pages().size() - 1)).parts();
-    }
-
-    private static void drawButton(GuiGraphics graphics, Font font, int x, int y, int width, int height,
-                                   String label, boolean enabled) {
-        graphics.fill(x, y, x + width, y + height, enabled ? 0xffd0bb95 : 0xffd9cfb6);
-        graphics.drawString(font, label, x + 3, y + 3, enabled ? 0xff423027 : 0xffa79779, false);
-    }
-
-    private static double clamp(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    private record PlacedText(List<FormattedCharSequence> lines, double y) {
-        private PlacedText {
-            lines = List.copyOf(lines);
-        }
-    }
-
-    private record PlacedImage(PreparedIcon icon, int x, double y, int width, int height) {}
+    private record NativeMedia(Element element, Consumer<GuiGraphics> draw) {}
 
     public record State(long questId, int page, double scroll) {
         public State {
             page = Math.max(0, page);
             scroll = Double.isFinite(scroll) ? Math.max(0, scroll) : 0;
         }
-    }
-
-    public enum ClickResult {
-        CLOSE,
-        CONTROL,
-        NONE
     }
 }

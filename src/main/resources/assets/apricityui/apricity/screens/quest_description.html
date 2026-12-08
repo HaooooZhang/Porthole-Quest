@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+    <meta name="aui-preload" content="true">
+    <meta name="aui-viewport" content="mode=fixed,width=205,height=212,scale=gui,zoom=1,min-zoom=1,max-zoom=1,user-scalable=false">
+    <meta name="aui-mouse-events" content="intercept">
+    <link rel="stylesheet" href="../css/journal_dialog.css">
+    <link rel="stylesheet" href="../css/quest_description.css">
+</head>
+<body>
+<main id="description-dialog" role="dialog" aria-modal="true">
+    <div class="paper"></div>
+    <div class="description-title-clip"><div id="description-title"></div></div>
+    <div class="description-rule journal-dots"></div>
+    <div id="description-content"><div id="description-page"></div></div>
+    <div class="description-footer-divider journal-sprite"></div>
+    <div id="description-page-number"></div>
+    <div id="description-previous" class="page-button" role="button">
+        <texture src="minecraft:textures/gui/sprites/widget/page_backward.png"/>
+        <texture class="hover-sprite" src="minecraft:textures/gui/sprites/widget/page_backward_highlighted.png"/>
+    </div>
+    <div id="description-next" class="page-button" role="button">
+        <texture src="minecraft:textures/gui/sprites/widget/page_forward.png"/>
+        <texture class="hover-sprite" src="minecraft:textures/gui/sprites/widget/page_forward_highlighted.png"/>
+    </div>
+    <div id="description-close" class="journal-dialog-close" role="button">
+        <div class="journal-sprite close-left"></div><div class="journal-sprite close-middle"></div>
+        <div class="journal-sprite close-right"></div><div class="close-cross"></div>
+    </div>
+</main>
+</body>
+</html>

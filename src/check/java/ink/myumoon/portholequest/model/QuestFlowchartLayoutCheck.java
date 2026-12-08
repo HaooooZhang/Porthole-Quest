@@ -29,9 +29,9 @@ public final class QuestFlowchartLayoutCheck {
         require(chapterGraph.edges().stream().anyMatch(edge -> edge.from().quest().questId() == 10
                         && edge.to().quest().questId() == 1),
                 "Dependencies point from prerequisite to dependant");
-        require(chapterGraph.node(1).right() < chapterGraph.node(2).x()
-                        && chapterGraph.node(2).x() - chapterGraph.node(1).right() >= 36,
-                "Columns reserve clear space for dependency routing");
+        require(chapterGraph.node(2).x() - chapterGraph.node(1).x() == 64
+                        && chapterGraph.node(2).x() - chapterGraph.node(1).right() == 36,
+                "Column stride combines the 28px node and 36px route gap");
         require(chapterGraph.node(10).x() < chapterGraph.node(1).x()
                         && chapterGraph.node(1).x() < chapterGraph.node(2).x(),
                 "Acyclic dependencies lay out from left to right");
@@ -74,8 +74,11 @@ public final class QuestFlowchartLayoutCheck {
         require(chapterGraph.edges().stream().filter(edge -> edge.from().row() != 0 && edge.to().row() != 0)
                         .allMatch(edge -> Integer.signum(edge.from().row()) == Integer.signum(edge.to().row())),
                 "Branch edges stay on one side of the main trunk");
-        require(QuestFlowchartLayout.NODE_WIDTH == 32 && QuestFlowchartLayout.NODE_HEIGHT == 32,
-                "Nodes reserve a compact icon and border footprint");
+        require(QuestFlowchartLayout.NODE_WIDTH == 28 && QuestFlowchartLayout.NODE_HEIGHT == 28,
+                "Node routing and viewport use the 28px square slot");
+        var trunk = chapterGraph.node(10);
+        require(chapterGraph.nodes().stream().allMatch(node -> node.y() - trunk.y() == node.row() * 42),
+                "Row stride combines the 28px node and 14px row gap");
 
         var questGraph = QuestFlowchartLayout.forQuest(snapshot, 100, 2);
         require(questGraph.anchorQuestId() == 2L && questGraph.verticalAnchorQuestId() == 2L,

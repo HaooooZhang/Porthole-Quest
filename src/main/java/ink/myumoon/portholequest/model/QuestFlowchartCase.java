@@ -50,6 +50,10 @@ public final class QuestFlowchartCase {
                         .map(point -> List.of(point.x(), point.y())).toList())).toList());
         result.put("width", graph.width());
         result.put("height", graph.height());
+        result.put("nodeWidth", QuestFlowchartLayout.NODE_WIDTH);
+        result.put("nodeHeight", QuestFlowchartLayout.NODE_HEIGHT);
+        result.put("viewport", Map.of("x", graph.initialScrollX(), "y", graph.initialScrollY(),
+                "width", QuestFlowchartLayout.VIEWPORT_WIDTH, "height", QuestFlowchartLayout.VIEWPORT_HEIGHT));
         return result;
     }
 }
