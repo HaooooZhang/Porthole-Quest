@@ -6,6 +6,7 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Position;
 import com.sighs.apricityui.render.Drawer;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -44,6 +45,7 @@ public final class DescriptionDialog {
     private Element previous;
     private Element next;
     private Element pageNumber;
+    private long linkNoticeUntil;
     private int titleOverflow;
     private int titleOffset;
     private int page;
@@ -88,6 +90,7 @@ public final class DescriptionDialog {
         page = nextPage;
         scroll = 0;
         pageDirty = true;
+        linkNoticeUntil = 0;
         resetInput();
         JournalSounds.paper();
     }
@@ -130,6 +133,10 @@ public final class DescriptionDialog {
     public void draw(GuiGraphics graphics, int width, int height, int mouseX, int mouseY,
                      Runnable close, Consumer<Style> openLink) {
         prepare(width, height, close, openLink);
+        if (linkNoticeUntil != 0 && Util.getMillis() >= linkNoticeUntil) {
+            linkNoticeUntil = 0;
+            updatePageNumber();
+        }
         int offset = DetailHeaderView.marqueeOffset(titleOverflow, Math.max(0, System.currentTimeMillis() - openedAt));
         if (offset != titleOffset) {
             titleOffset = offset;
@@ -144,6 +151,17 @@ public final class DescriptionDialog {
     }
 
     public Style hoveredStyle() { return hoveredStyle; }
+
+    public void showUnavailableLink() {
+        linkNoticeUntil = Util.getMillis() + 2_500;
+        if (isBound()) updatePageNumber();
+    }
+
+    private void updatePageNumber() {
+        Component label = linkNoticeUntil != 0 ? Component.translatable("message.portholequest.quest_link_unavailable")
+                : Component.translatable("ui.portholequest.description_page", page + 1, pageCount());
+        pageNumber.setTextContent(label.getString());
+    }
 
     private void prepare(int width, int height, Runnable close, Consumer<Style> openLink) {
         if (surface == null) surface = new JournalDialogSurface(PAGE_PATH);
@@ -205,7 +223,7 @@ public final class DescriptionDialog {
         pageElement.setInlineStyleProperty("height", y + "px");
         previous.setInlineStyleProperty("display", page > 0 ? "block" : "none");
         next.setInlineStyleProperty("display", page + 1 < pageCount() ? "block" : "none");
-        pageNumber.setTextContent(Component.translatable("ui.portholequest.description_page", page + 1, pageCount()).getString());
+        updatePageNumber();
         previous.setAttribute("aria-label", Component.translatable("ui.portholequest.description_previous_page").getString());
         next.setAttribute("aria-label", Component.translatable("ui.portholequest.description_next_page").getString());
         document.querySelector("#description-close").setAttribute("aria-label",

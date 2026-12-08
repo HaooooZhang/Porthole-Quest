@@ -10,8 +10,9 @@ import dev.ftb.mods.ftblibrary.icon.Icon;
 import dev.ftb.mods.ftblibrary.icon.ImageIcon;
 import dev.ftb.mods.ftblibrary.icon.ItemIcon;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 
-/** A view-owned decoded icon. Invalid media uses the same placeholder in every journal view. */
+/** A view-owned decoded icon with Minecraft's missing sprite as a fallback. */
 final class PreparedIcon {
     private Icon icon;
 
@@ -56,8 +57,6 @@ final class PreparedIcon {
                 graphics.pose().popPose();
             }
         }
-        int insetX = width / 8;
-        int insetY = height / 8;
-        graphics.fill(x + insetX, y + insetY, x + width - insetX, y + height - insetY, 0xffa79779);
+        graphics.blitSprite(MissingTextureAtlasSprite.getLocation(), x, y, width, height);
     }
 }

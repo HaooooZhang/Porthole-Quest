@@ -38,6 +38,8 @@ import ink.myumoon.portholequest.model.ListFilter;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Style;
@@ -48,13 +50,14 @@ import org.lwjgl.glfw.GLFW;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 
+import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class PortholeQuestScreen extends ApricityScreen {
@@ -91,6 +94,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private final Map<Long, Boolean> expanded;
     private final Consumer<ListState> saveState;
     private final Consumer<QuestAction> actionHandler;
+    private final Consumer<LinkReturn> resumeAfterLink;
     private Set<QuestAction> pendingActions = Set.of();
     private double listScroll;
     private double detailScroll;
@@ -125,7 +129,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private QuestFlowchartDialog flowchartDialog;
     private long flowchartLoadSequence;
     private FlowchartLoad pendingFlowchartLoad;
-    private DescriptionDialog.State pendingDescriptionReturn;
+
     private List<QuestLogView.HoverTarget> hoverTargets = List.of();
     private final ChapterClickSequence chapterClicks = new ChapterClickSequence();
     private boolean chapterClickedThisRelease;
@@ -139,12 +143,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private long questDetailHoverGeneration = -1;
     private double questDetailHoverScroll = Double.NaN;
 
-    public PortholeQuestScreen(QuestLogSnapshot snapshot, ListState state, Consumer<ListState> saveState) {
-        this(snapshot, state, saveState, action -> {});
-    }
-
     public PortholeQuestScreen(QuestLogSnapshot snapshot, ListState state, Consumer<ListState> saveState,
-                               Consumer<QuestAction> actionHandler) {
+                               Consumer<QuestAction> actionHandler, Consumer<LinkReturn> resumeAfterLink) {
         super("screens/quest_log.html");
         this.snapshot = snapshot;
         this.detailHistory = new ScreenStateHistory(Config.MAX_DETAIL_HISTORY.get());
@@ -157,6 +157,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         this.detail = ScreenViewState.fromSession(state.detail()).retainValid(snapshot);
         this.saveState = saveState;
         this.actionHandler = actionHandler;
+        this.resumeAfterLink = resumeAfterLink;
         this.requestedGroup = state.group().retainValid(snapshot);
         this.effectiveGroup = this.requestedGroup;
         pruneChapterState();
@@ -727,7 +728,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
                         : new DescriptionDialog(descriptionDialog.questId(), title, current.description(), descriptionDialog.state());
             }
         }
-        boolean selectedQuestChanged = detail.kind() == ScreenViewState.Kind.QUEST
+        boolean selectedQuestChanged = (detail.kind() == ScreenViewState.Kind.QUEST
+                || detail.kind() == ScreenViewState.Kind.LOCKED_QUEST)
                 && (!java.util.Objects.equals(previous.questDetails().get(detail.questId()), updated.questDetails().get(detail.questId()))
                 || !java.util.Objects.equals(previous.questHeaders().get(detail.questId()), updated.questHeaders().get(detail.questId()))
                 || !java.util.Objects.equals(findQuestEntry(previous, detail.questId()),
@@ -852,7 +854,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     private Config.DetailHeaderLayout detailHeaderLayout() {
         return switch (detail.kind()) {
-            case QUEST -> Config.QUEST_DETAIL_HEADER_LAYOUT.get();
+            case QUEST, LOCKED_QUEST -> Config.QUEST_DETAIL_HEADER_LAYOUT.get();
             case CHAPTER -> Config.CHAPTER_DETAIL_HEADER_LAYOUT.get();
             case BLANK -> null;
         };
@@ -879,7 +881,11 @@ public final class PortholeQuestScreen extends ApricityScreen {
         long version = ++bindingVersion;
         ScreenViewState previousDetail = detail;
         pruneDetailHistory();
-        if (!detail.equals(detail.retainValid(snapshot))) restorePreviousDetail();
+        ScreenViewState retained = detail.retainValid(snapshot);
+        if (!detail.equals(retained)) {
+            if (retained.kind() == ScreenViewState.Kind.BLANK) restorePreviousDetail();
+            else detail = retained;
+        }
         if (!previousDetail.equals(detail)) {
             detailDirty = true;
         }
@@ -1150,44 +1156,82 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private void handleDescriptionClick(Style style) {
         ClickEvent click = style.getClickEvent();
         if (click != null && click.getAction() == ClickEvent.Action.CHANGE_PAGE) {
-            String[] parts = click.getValue().split("/");
-            try {
-                long targetId = Long.parseUnsignedLong(parts[0], 16);
-                if (descriptionDialog != null && targetId == descriptionDialog.questId()) {
-                    if (parts.length > 1) descriptionDialog.pageTo(Integer.parseInt(parts[1]) - 1);
-                    return;
-                }
-                if (descriptionDialog == null && detail.kind() == ScreenViewState.Kind.QUEST
-                        && targetId == detail.questId() && parts.length > 1) {
-                    openDescription(targetId);
-                    if (descriptionDialog != null) descriptionDialog.pageTo(Integer.parseInt(parts[1]) - 1);
-                    return;
-                }
-                QuestLogSnapshot.Entry target = findQuestEntry(targetId);
-                if (target != null && !ScreenViewState.quest(target).equals(detail)) {
-                    if (descriptionDialog != null) {
-                        pendingDescriptionReturn = descriptionDialog.state();
-                        setDescriptionDialog(null);
-                    }
-                    openQuest(target);
-                    if (parts.length > 1) {
-                        QuestLogSnapshot.QuestDetail targetDetail = snapshot.questDetails().get(targetId);
-                        if (targetDetail != null && !targetDetail.descriptionHidden()) {
-                            openDescription(targetId);
-                            if (descriptionDialog != null) {
-                                descriptionDialog.pageTo(Integer.parseInt(parts[1]) - 1);
-                            }
-                        }
-                    }
-                    pendingDescriptionReturn = null;
-                }
-            } catch (NumberFormatException ignored) {
-                PortholeQuest.LOGGER.warn("Ignoring invalid FTBQ description link: {}", click.getValue());
-            }
+            followQuestLink(click.getValue());
+        } else if (click != null && click.getAction() == ClickEvent.Action.OPEN_URL && !hasShiftDown()
+                && minecraft.options.chatLinks().get() && minecraft.options.chatLinksPrompt().get()) {
+            confirmDescriptionLink(click.getValue());
+        } else {
+            handleComponentClicked(style);
+        }
+    }
+
+    private void followQuestLink(String value) {
+        String[] parts = value.split("/", -1);
+        long questId;
+        int page;
+        try {
+            questId = Long.parseUnsignedLong(parts[0], 16);
+            page = parts.length == 1 ? 0 : Integer.parseInt(parts[1]);
+            if (parts.length > 2 || (parts.length == 2 && page < 1)) throw new NumberFormatException(value);
+        } catch (NumberFormatException exception) {
+            reportUnavailableQuestLink();
+            PortholeQuest.LOGGER.warn("Ignoring invalid FTBQ description link: {}", value);
             return;
         }
-        handleComponentClicked(style);
+        if (descriptionDialog != null && questId == descriptionDialog.questId()) {
+            if (page > 0) descriptionDialog.pageTo(page - 1);
+            return;
+        }
+
+        QuestLogSnapshot.Entry entry = findQuestEntry(questId);
+        ScreenViewState target = entry == null ? ScreenViewState.BLANK : ScreenViewState.linkedQuest(entry, snapshot);
+        if (target.kind() == ScreenViewState.Kind.BLANK) {
+            reportUnavailableQuestLink();
+            return;
+        }
+
+        // Both the entry and its available view are known before closing the source description.
+        selectDetail(target, descriptionDialog == null ? null : descriptionDialog.state());
+        if (page > 0 && target.kind() == ScreenViewState.Kind.QUEST) {
+            openDescription(questId);
+            if (descriptionDialog != null) descriptionDialog.pageTo(page - 1);
+        }
     }
+
+    private void reportUnavailableQuestLink() {
+        if (descriptionDialog != null) descriptionDialog.showUnavailableLink();
+        else if (minecraft.player != null) {
+            minecraft.player.displayClientMessage(Component.translatable("message.portholequest.quest_link_unavailable"), true);
+        }
+        JournalSounds.error();
+    }
+
+    private void confirmDescriptionLink(String value) {
+        try {
+            var uri = Util.parseAndValidateUntrustedUri(value);
+            var saved = new LinkReturn(minecraft.getConnection(), snapshot.fileGeneration(), snapshot.teamId(),
+                    captureListState(), detailHistory.snapshot(), descriptionDialog == null ? null : descriptionDialog.state());
+            Consumer<LinkReturn> resume = resumeAfterLink;
+            minecraft.setScreen(new ConfirmLinkScreen(accepted -> {
+                try {
+                    if (accepted) Util.getPlatform().openUri(uri);
+                } finally {
+                    resume.accept(saved);
+                }
+            }, value, false));
+        } catch (URISyntaxException exception) {
+            PortholeQuest.LOGGER.warn("Can't open description link {}", value, exception);
+        }
+    }
+
+    public void restoreLinkReturn(LinkReturn saved) {
+        detailHistory.restore(saved.history());
+        pruneDetailHistory();
+        restoreDescription(saved.description(), detail);
+    }
+
+    public record LinkReturn(ClientPacketListener connection, long fileGeneration, UUID teamId, ListState list,
+                             List<ScreenStateHistory.Frame> history, DescriptionDialog.State description) {}
 
     private QuestLogSnapshot.Entry findQuestEntry(long questId) {
         return findQuestEntry(snapshot, questId);
@@ -1206,13 +1250,17 @@ public final class PortholeQuestScreen extends ApricityScreen {
     }
 
     private void selectDetail(ScreenViewState requested) {
+        selectDetail(requested, null);
+    }
+
+    private void selectDetail(ScreenViewState requested, DescriptionDialog.State descriptionReturn) {
         ScreenViewState next = requested.retainValid(snapshot);
         // Native FTBQ blocks clicks on quests whose details are hidden until startable.
         if (!requested.equals(next) || next.equals(detail)) return;
         captureListScroll();
         captureDetailScroll();
-        detailHistory.push(detail, detailScroll, descriptionExpanded, pendingDescriptionReturn);
-        pendingDescriptionReturn = null;
+        detailHistory.push(detail, detailScroll, descriptionExpanded, descriptionReturn);
+        setDescriptionDialog(null);
         detail = next;
         JournalSounds.paper();
         detailScroll = 0;
@@ -1223,7 +1271,12 @@ public final class PortholeQuestScreen extends ApricityScreen {
     }
 
     private void pruneDetailHistory() {
-        detailHistory.retainValid(state -> state.equals(state.retainValid(snapshot)));
+        detailHistory.retainValid(this::canRestoreDetail);
+    }
+
+    private boolean canRestoreDetail(ScreenViewState state) {
+        return state.kind() == ScreenViewState.Kind.BLANK
+                || state.retainValid(snapshot).kind() != ScreenViewState.Kind.BLANK;
     }
 
     private void returnFromHistory() {
@@ -1243,24 +1296,11 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private void restorePreviousDetail() {
         setDescriptionDialog(null);
         setFlowchartDialog(null);
-        pendingDescriptionReturn = null;
-        ScreenStateHistory.Frame previous = detailHistory.popValid(
-                state -> state.equals(state.retainValid(snapshot)));
-        ScreenViewState next = previous == null ? ScreenViewState.BLANK : previous.state();
+        ScreenStateHistory.Frame previous = detailHistory.popValid(this::canRestoreDetail);
+        ScreenViewState next = previous == null ? ScreenViewState.BLANK : previous.state().retainValid(snapshot);
         double nextScroll = previous == null ? 0 : previous.detailScroll();
         boolean nextDescriptionExpanded = previous != null && previous.descriptionExpanded();
-        Optional<DescriptionDialog.State> descriptionReturn = previous == null
-                ? Optional.empty() : previous.descriptionReturn();
-        if (descriptionReturn.isPresent() && next.kind() == ScreenViewState.Kind.QUEST
-                && descriptionReturn.get().questId() == next.questId()) {
-            DescriptionDialog.State state = descriptionReturn.get();
-            QuestLogSnapshot.QuestDetail source = snapshot.questDetails().get(state.questId());
-            if (source != null && !source.descriptionHidden()) {
-                QuestLogSnapshot.Entry entry = findQuestEntry(state.questId());
-                setDescriptionDialog(new DescriptionDialog(state.questId(), entry == null ? "" : entry.title(),
-                        source.description(), state));
-            }
-        }
+        if (previous != null) restoreDescription(previous.descriptionReturn().orElse(null), next);
         if (detail.equals(next) && Double.compare(detailScroll, nextScroll) == 0
                 && descriptionExpanded == nextDescriptionExpanded) return;
         detail = next;
@@ -1269,6 +1309,15 @@ public final class PortholeQuestScreen extends ApricityScreen {
         detailDirty = true;
         detailOpenedAt = Util.getMillis();
         listDirty = true;
+    }
+
+    private void restoreDescription(DescriptionDialog.State state, ScreenViewState source) {
+        if (state == null || source.kind() != ScreenViewState.Kind.QUEST || state.questId() != source.questId()) return;
+        QuestLogSnapshot.QuestDetail quest = snapshot.questDetails().get(state.questId());
+        if (quest == null || quest.descriptionHidden()) return;
+        QuestLogSnapshot.Entry entry = findQuestEntry(state.questId());
+        setDescriptionDialog(new DescriptionDialog(state.questId(), entry == null ? "" : entry.title(),
+                quest.description(), state));
     }
 
     private void drawQuestTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -1403,7 +1452,6 @@ public final class PortholeQuestScreen extends ApricityScreen {
         detailHeader = null;
         questDetail = null;
         detailHistory.clear();
-        pendingDescriptionReturn = null;
         setDescriptionDialog(null);
         setFlowchartDialog(null);
         chapterClicks.reset();

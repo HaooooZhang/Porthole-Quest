@@ -101,5 +101,6 @@
   "ui.portholequest.reward_locked": "Unavailable",
   "ui.portholequest.reward_automatic": "Auto-claimed",
   "message.portholequest.action_failed": "Quest action failed.",
-  "message.portholequest.action_unconfirmed": "Quest action unconfirmed."
+  "message.portholequest.action_unconfirmed": "Quest action unconfirmed.",
+  "message.portholequest.quest_link_unavailable": "Quest unavailable"
 }

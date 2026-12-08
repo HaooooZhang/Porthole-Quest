@@ -55,9 +55,7 @@ public final class QuestLogController {
                 return;
             }
             var snapshot = result.snapshot().orElseThrow();
-            screen = new PortholeQuestScreen(snapshot,
-                    refreshCoordinator.restoreSession(), refreshCoordinator::saveSession,
-                    action -> refreshCoordinator.dispatch((PortholeQuestScreen) Minecraft.getInstance().screen, action));
+            screen = refreshCoordinator.createScreen(snapshot, refreshCoordinator.restoreSession());
             minecraft.setScreen(screen);
             PortholeQuest.LOGGER.info("[PortholeQuest R4] Open source={} fileGeneration={} team={} groups={} chapters={} entries={} pauseGame={}",
                     source, snapshot.fileGeneration(), snapshot.teamId(), snapshot.groups().size(),

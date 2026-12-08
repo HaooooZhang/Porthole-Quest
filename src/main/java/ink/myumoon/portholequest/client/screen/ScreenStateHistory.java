@@ -4,11 +4,12 @@ import ink.myumoon.portholequest.client.ui.DescriptionDialog;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 
-/** Navigation history for one open journal Screen; never part of session restoration. */
+/** Navigation history for the open journal, including a temporary handoff to link confirmation. */
 public final class ScreenStateHistory {
     private final Deque<Frame> frames = new ArrayDeque<>();
     private int limit;
@@ -54,6 +55,16 @@ public final class ScreenStateHistory {
 
     public void clear() {
         frames.clear();
+    }
+
+    public List<Frame> snapshot() {
+        return List.copyOf(frames);
+    }
+
+    public void restore(List<Frame> saved) {
+        frames.clear();
+        frames.addAll(saved);
+        trimOldest();
     }
 
     public int size() {

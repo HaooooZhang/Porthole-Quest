@@ -40,6 +40,20 @@ public final class FtbqBridge {
         return fileGeneration;
     }
 
+    public boolean hasCurrentContext(QuestLogSnapshot snapshot) {
+        if (!ClientQuestFile.exists() || ClientQuestFile.INSTANCE != observedFile
+                || snapshot.fileGeneration() != fileGeneration) return false;
+        TeamData data = registeredTeam(observedFile);
+        return data != null && !data.isLocked() && snapshot.teamId().equals(data.getTeamId());
+    }
+
+    private static TeamData registeredTeam(ClientQuestFile file) {
+        TeamData data = file.selfTeamData;
+        // The temporary team created by onReplaced has yet to be registered by syncTeamData.
+        return data != null && data.getFile() == file && file.getNullableTeamData(data.getTeamId()) == data
+                ? data : null;
+    }
+
     public QuestLogReadResult capture() {
         Minecraft minecraft = Minecraft.getInstance();
         if (!minecraft.isSameThread()) {
@@ -58,11 +72,8 @@ public final class FtbqBridge {
             observedFile = file;
             fileGeneration++;
         }
-        TeamData data = file.selfTeamData;
-        // onReplaced's Loading instance is not registered; syncTeamData registers before assigning it.
-        if (data == null || data.getFile() != file || file.getNullableTeamData(data.getTeamId()) != data) {
-            return QuestLogReadResult.unavailable(State.LOADING_TEAM);
-        }
+        TeamData data = registeredTeam(file);
+        if (data == null) return QuestLogReadResult.unavailable(State.LOADING_TEAM);
         if (data.isLocked()) return QuestLogReadResult.unavailable(State.LOCKED);
 
         UUID playerId = minecraft.player.getUUID();

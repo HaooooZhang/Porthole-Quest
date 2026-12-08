@@ -101,5 +101,6 @@
   "ui.portholequest.reward_locked": "不可领取",
   "ui.portholequest.reward_automatic": "自动领取",
   "message.portholequest.action_failed": "任务操作未成功",
-  "message.portholequest.action_unconfirmed": "无法确认任务操作结果"
+  "message.portholequest.action_unconfirmed": "无法确认任务操作结果",
+  "message.portholequest.quest_link_unavailable": "任务不可用"
 }

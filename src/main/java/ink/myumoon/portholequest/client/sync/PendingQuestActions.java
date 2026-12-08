@@ -5,33 +5,50 @@ import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** Client-only action confirmation state; snapshots remain authoritative. */
 public final class PendingQuestActions {
     public static final long TIMEOUT_NANOS = 5_000_000_000L;
+    public enum Confirmation { WAITING, CONFIRMED, UNCONFIRMED }
+
     private final Map<QuestAction, Pending> pending = new HashMap<>();
 
     public boolean begin(QuestAction action, QuestLogSnapshot snapshot, long nowNanos) {
         if (pending.containsKey(action)) return false;
+        Object before = fingerprint(action, snapshot);
+        if (before == null) return false;
         pending.put(action, new Pending(nowNanos + TIMEOUT_NANOS, snapshot.fileGeneration(), snapshot.teamId(),
-                fingerprint(action, snapshot)));
+                before));
         return true;
     }
 
     public boolean isPending(QuestAction action) { return pending.containsKey(action); }
     public Set<QuestAction> actions() { return Set.copyOf(pending.keySet()); }
 
-    public boolean confirmed(QuestAction action, QuestLogSnapshot snapshot) {
+    public Confirmation confirmation(QuestAction action, QuestLogSnapshot snapshot) {
         Pending state = pending.get(action);
-        return state != null && state.fileGeneration == snapshot.fileGeneration()
-                && state.teamId.equals(snapshot.teamId())
-                && !state.fingerprint.equals(fingerprint(action, snapshot));
+        if (state == null || state.fileGeneration != snapshot.fileGeneration()
+                || !state.teamId.equals(snapshot.teamId())) return Confirmation.UNCONFIRMED;
+        Object current = fingerprint(action, snapshot);
+        if (current == null) return Confirmation.UNCONFIRMED;
+        boolean reached = switch (action.type()) {
+            case SUBMIT_TASK -> ((TaskState) current).advancedFrom((TaskState) state.fingerprint);
+            case CLAIM_REWARD -> current == QuestLogSnapshot.RewardState.CLAIMED
+                    && state.fingerprint != QuestLogSnapshot.RewardState.CLAIMED;
+            case TOGGLE_TRACKING -> !current.equals(state.fingerprint);
+        };
+        return reached ? Confirmation.CONFIRMED : Confirmation.WAITING;
     }
 
     public boolean remove(QuestAction action) { return pending.remove(action) != null; }
     public boolean isExpired(QuestAction action, long nowNanos) {
         Pending state = pending.get(action);
         return state != null && nowNanos >= state.deadlineNanos;
+    }
+
+    public boolean hasExpired(long nowNanos) {
+        return pending.values().stream().anyMatch(state -> nowNanos >= state.deadlineNanos);
     }
 
     public void clear() { pending.clear(); }
@@ -50,6 +67,11 @@ public final class PendingQuestActions {
         };
     }
 
-    private record Pending(long deadlineNanos, long fileGeneration, java.util.UUID teamId, Object fingerprint) {}
-    private record TaskState(long progress, boolean completed) {}
+    private record Pending(long deadlineNanos, long fileGeneration, UUID teamId, Object fingerprint) {}
+
+    private record TaskState(long progress, boolean completed) {
+        boolean advancedFrom(TaskState before) {
+            return progress > before.progress || (completed && !before.completed);
+        }
+    }
 }

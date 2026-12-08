@@ -133,13 +133,18 @@ public final class DetailHeaderView {
         } else {
             var header = snapshot.questHeaders().get(state.questId());
             iconJson = header.iconJson();
-            subtitle = header.subtitle();
-            status = switch (questState) {
-                case LOCKED -> StatusStamp.LOCKED;
-                case AVAILABLE, STARTED -> StatusStamp.ACTIVE;
-                case COMPLETED, REWARD -> StatusStamp.COMPLETED;
-                case null -> null;
-            };
+            if (state.kind() == ScreenViewState.Kind.LOCKED_QUEST) {
+                subtitle = Component.translatable("ui.portholequest.flowchart.details_hidden").getString();
+                status = StatusStamp.LOCKED;
+            } else {
+                subtitle = header.subtitle();
+                status = switch (questState) {
+                    case LOCKED -> StatusStamp.LOCKED;
+                    case AVAILABLE, STARTED -> StatusStamp.ACTIVE;
+                    case COMPLETED, REWARD -> StatusStamp.COMPLETED;
+                    case null -> null;
+                };
+            }
         }
         Element header = append(document, panel, "detail-header", "");
         String cssClass = "detail-page-header";
@@ -177,7 +182,9 @@ public final class DetailHeaderView {
                 : Math.min(CENTERED_SUBTITLE_TOP + subtitleLines * 9, 142);
         header.setInlineStyleProperty("height", headerHeight + "px");
         panel.setAttribute("data-detail-header-height", Integer.toString(headerHeight));
-        appendActionFooter(document, panel, snapshot, state, currentBinding, openFlowchart, actionHandler, isPending);
+        if (state.kind() != ScreenViewState.Kind.LOCKED_QUEST) {
+            appendActionFooter(document, panel, snapshot, state, currentBinding, openFlowchart, actionHandler, isPending);
+        }
         return new DetailHeaderView(title, iconJson, iconAnchor, titleAnchor, openedAt, leftStacked,
                 null, null, 0, 0, 0, 0);
     }

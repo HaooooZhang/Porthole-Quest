@@ -31,6 +31,13 @@ public final class ScreenStateHistoryCheck {
                 visibleSnapshot.groups(), visibleSnapshot.chapterHeaders(),
                 Map.of(56L, new QuestLogSnapshot.QuestHeader("", "{}", false, false)));
         require(quest.retainValid(hiddenQuestSnapshot).equals(blank), "FTBQ-hidden quest is invalidated");
+        var entry = visibleSnapshot.groups().getFirst().chapters().getFirst().entries().getFirst();
+        var locked = ScreenViewState.linkedQuest(entry, hiddenQuestSnapshot);
+        require(locked.kind() == ScreenViewState.Kind.LOCKED_QUEST && locked.marks(entry),
+                "a visible locked quest opened through a link can be marked in the list");
+        require(locked.retainValid(visibleSnapshot).equals(quest), "the linked view upgrades when the quest unlocks");
+        require(ScreenViewState.linkedQuest(entry, new QuestLogSnapshot(1, UUID.randomUUID(), false, List.of()))
+                .equals(blank), "a link cannot open an entry absent from the FTBQ snapshot");
 
         history.push(blank, 0);
         history.push(chapter, 17.5);
@@ -45,6 +52,9 @@ public final class ScreenStateHistoryCheck {
 
         var dialogState = new DescriptionDialog.State(56, 2, 15.5);
         history.push(quest, 17.5, true, dialogState);
+        var saved = history.snapshot();
+        history.clear();
+        history.restore(saved);
         ScreenStateHistory.Frame restored = history.popValid(state -> true);
         require(restored != null && restored.state().equals(quest), "valid detail frame is restored");
         require(restored.detailScroll() == 17.5, "detail scroll position is preserved");
