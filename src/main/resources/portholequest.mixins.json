@@ -4,7 +4,8 @@
   "compatibilityLevel": "JAVA_21",
   "package": "ink.myumoon.portholequest.client.mixin",
   "client": [
-    "FtbqNetClientMixin"
+    "FtbqNetClientMixin",
+    "PinnedQuestsTrackerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

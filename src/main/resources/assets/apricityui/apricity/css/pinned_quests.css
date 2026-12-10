@@ -1,0 +1,16 @@
+#pinned-shadow {
+    position: absolute;
+    top: 0;
+    pointer-events: none;
+}
+
+#pinned-divider {
+    position: absolute;
+    top: 13px;
+    width: 39px;
+    height: 3px;
+    background-image: url("../textures/portholequest/gui.png");
+    background-position: -56px -68px;
+    image-rendering: pixelated;
+    pointer-events: none;
+}
