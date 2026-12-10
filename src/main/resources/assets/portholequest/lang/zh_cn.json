@@ -1,5 +1,8 @@
 {
   "portholequest.configuration.title": "舷窗任务配置",
+  "portholequest.configuration.replacePinnedQuestHud": "更换追踪任务样式",
+  "portholequest.configuration.replacePinnedQuestHud.tooltip": "在 FTB Quests 的追踪任务面板上使用 Porthole Quest 的样式。",
+  "ui.portholequest.hud.pinned": "置顶任务",
   "portholequest.configuration.journal": "任务日志",
   "portholequest.configuration.journal.tooltip": "客户端日志外观的配置",
   "portholequest.configuration.defaultListFilter": "初始列表过滤",

@@ -70,6 +70,7 @@ public final class JournalConfigScreen extends Screen {
         number(Config.BLANK_DETAIL_IMAGE_HEIGHT, 1, 176);
         number(Config.BLANK_DETAIL_TEXTURE_WIDTH, 1, 4096);
         number(Config.BLANK_DETAIL_TEXTURE_HEIGHT, 1, 4096);
+        toggle(Config.REPLACE_PINNED_QUEST_HUD);
     }
 
     private void number(ConfigValue<Integer> value, int min, int max) {

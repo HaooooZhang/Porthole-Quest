@@ -6,6 +6,7 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import ink.myumoon.portholequest.client.input.PortholeKeyMappings;
 import ink.myumoon.portholequest.client.screen.JournalConfigScreen;
 import ink.myumoon.portholequest.client.screen.PortholeQuestScreen;
+import ink.myumoon.portholequest.client.ui.PinnedQuestHud;
 import ink.myumoon.portholequest.ftbq.FtbqBridge;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.ConfigScreenHandler;
@@ -34,6 +35,7 @@ public final class PortholeQuestClient {
         ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
                 () -> new ConfigScreenHandler.ConfigScreenFactory(JournalConfigScreen::new));
         MinecraftForge.EVENT_BUS.addListener(JOURNAL::onClientTick);
+        MinecraftForge.EVENT_BUS.addListener(PinnedQuestHud::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(JOURNAL::onJournalUse);
         MinecraftForge.EVENT_BUS.addListener(JOURNAL::onLogout);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH,

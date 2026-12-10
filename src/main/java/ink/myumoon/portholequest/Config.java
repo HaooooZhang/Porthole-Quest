@@ -4,7 +4,7 @@ import ink.myumoon.portholequest.model.ListFilter;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.common.ForgeConfigSpec;
 
-/** Client journal settings. Live GUI state belongs to the current-world session cache. */
+/** Client journal and HUD settings. Live journal state belongs to the current-world session cache. */
 public final class Config {
     public enum BlankDetailMode { IMAGE, BOOK, EMPTY }
 
@@ -41,6 +41,7 @@ public final class Config {
     public static final ForgeConfigSpec.IntValue BLANK_DETAIL_IMAGE_HEIGHT;
     public static final ForgeConfigSpec.IntValue BLANK_DETAIL_TEXTURE_WIDTH;
     public static final ForgeConfigSpec.IntValue BLANK_DETAIL_TEXTURE_HEIGHT;
+    public static final ForgeConfigSpec.BooleanValue REPLACE_PINNED_QUEST_HUD;
 
     static {
         var builder = new ForgeConfigSpec.Builder();
@@ -84,6 +85,10 @@ public final class Config {
                 .defineInRange("blankDetailTextureWidth", 160, 1, 4096);
         BLANK_DETAIL_TEXTURE_HEIGHT = builder.comment("Source texture height in pixels.")
                 .defineInRange("blankDetailTextureHeight", 60, 1, 4096);
+        builder.pop();
+        builder.push("hud");
+        REPLACE_PINNED_QUEST_HUD = builder.comment("Use the Porthole Quest style for the FTB Quests pinned HUD.")
+                .define("replacePinnedQuestHud", false);
         builder.pop();
         SPEC = builder.build();
     }
