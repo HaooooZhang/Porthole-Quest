@@ -1,6 +1,6 @@
 # Porthole Quest for Forge 1.20.1
 
-Porthole Quest adds an RPG-style journal for FTB Quests. This branch is being ported from Minecraft 1.21.1 NeoForge. Press J in-game or right-click the Quest Journal to browse chapters and tasks synced by FTB Quests. Find the journal in Tools & Utilities or use `portholequest:quest_journal` in commands and FTBQ rewards. The read-only journal includes chapter-group tabs, filters, quest and chapter details, a paginated description reader, and dependency flowcharts. Press X from a chapter or quest to open its flowchart. Journal settings are available under Mods → Porthole Quest → Config.
+Porthole Quest adds an RPG-style journal for FTB Quests. This branch is being ported from Minecraft 1.21.1 NeoForge. Press J in-game or right-click the Quest Journal to browse chapters and tasks synced by FTB Quests. Find the journal in Tools & Utilities or use `portholequest:quest_journal` in commands and FTBQ rewards. The journal includes chapter-group tabs, filters, quest and chapter details, a paginated description reader, and dependency flowcharts. Press X from a chapter or quest to open its flowchart. Use the quest detail page to submit manual tasks and collect available rewards. Press Space or use the Pin button to toggle tracking in the FTB Quests HUD. Journal settings are available under Mods → Porthole Quest → Config.
 
 ## Installation baseline
 

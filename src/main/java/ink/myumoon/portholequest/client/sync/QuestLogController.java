@@ -4,8 +4,6 @@ import ink.myumoon.portholequest.PortholeQuest;
 import ink.myumoon.portholequest.client.input.PortholeKeyMappings;
 import ink.myumoon.portholequest.client.screen.PortholeQuestScreen;
 import ink.myumoon.portholequest.client.ui.JournalSounds;
-
-
 import ink.myumoon.portholequest.event.QuestJournalOpenEvent;
 import ink.myumoon.portholequest.ftbq.FtbqBridge;
 import ink.myumoon.portholequest.model.QuestLogReadResult;
@@ -15,13 +13,19 @@ import net.minecraftforge.event.TickEvent;
 
 /** Coordinates journal entry; snapshot lifecycle belongs to QuestLogRefreshCoordinator. */
 public final class QuestLogController {
+    private static QuestLogController activeController;
     private final FtbqBridge bridge;
     private final QuestLogRefreshCoordinator refreshCoordinator;
 
     public QuestLogController(FtbqBridge bridge) {
-
         this.bridge = bridge;
         this.refreshCoordinator = new QuestLogRefreshCoordinator(bridge);
+        activeController = this;
+    }
+
+    public static void onFtbqClientStateChanged() {
+        QuestLogController controller = activeController;
+        if (controller != null) controller.refreshCoordinator.onFtbqClientStateChanged();
     }
 
     public void onJournalUse(QuestJournalOpenEvent event) {
@@ -35,7 +39,7 @@ public final class QuestLogController {
         refreshCoordinator.onClientTick(minecraft);
     }
 
-private void open(String source) {
+    private void open(String source) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.screen != null || refreshCoordinator.isAwaitingTeamData()) return;
         PortholeQuestScreen screen = null;

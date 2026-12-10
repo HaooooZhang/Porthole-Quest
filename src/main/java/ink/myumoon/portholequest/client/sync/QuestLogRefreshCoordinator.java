@@ -8,17 +8,22 @@ import ink.myumoon.portholequest.client.session.GuiSessionCache;
 import ink.myumoon.portholequest.ftbq.FtbqBridge;
 import ink.myumoon.portholequest.model.QuestLogReadResult;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
+import ink.myumoon.portholequest.ftbq.FtbqActionDispatcher;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 /** Coordinates authoritative FTBQ snapshot refresh and Screen replacement. */
 public final class QuestLogRefreshCoordinator {
     private static final int REFRESH_INTERVAL_TICKS = 20;
+    private static final int PENDING_REFRESH_INTERVAL_TICKS = 5;
 
     private final FtbqBridge bridge;
     private final GuiSessionCache session = new GuiSessionCache();
+    private final PendingQuestActions pendingActions = new PendingQuestActions();
+    private final FtbqActionDispatcher actionDispatcher = new FtbqActionDispatcher();
     private int refreshTicks;
     private long awaitingFileGeneration = -1;
+    private boolean ftbqStateDirty;
 
     public QuestLogRefreshCoordinator(FtbqBridge bridge) {
         this.bridge = bridge;
@@ -37,11 +42,17 @@ public final class QuestLogRefreshCoordinator {
     }
 
     public void reportUnavailable(QuestLogReadResult.State state, String source) {
+        clearPendingActions();
         unavailable(state, source);
     }
 
     public PortholeQuestScreen createScreen(QuestLogSnapshot snapshot, GuiSessionCache.ListState state) {
-        return new PortholeQuestScreen(snapshot, state, this::saveSession, this::resumeAfterLink);
+        settlePending(snapshot);
+        var screen = new PortholeQuestScreen(snapshot, state, this::saveSession,
+                this::dispatch,
+                this::resumeAfterLink);
+        screen.setPendingActions(pendingActions.actions());
+        return screen;
     }
 
     public void onClientTick(Minecraft minecraft) {
@@ -50,33 +61,91 @@ public final class QuestLogRefreshCoordinator {
             return;
         }
         if (isAwaitingTeamData()) {
+            ftbqStateDirty = false;
             pollForReplacementData(minecraft);
             return;
         }
-        if (!(minecraft.screen instanceof PortholeQuestScreen screen)) {
+        boolean waiting = !pendingActions.actions().isEmpty();
+        PortholeQuestScreen screen = minecraft.screen instanceof PortholeQuestScreen journal ? journal : null;
+        if (screen == null && !waiting) {
+            ftbqStateDirty = false;
             refreshTicks = 0;
             return;
         }
-        if (!bridge.hasCurrentContext(screen.snapshot())) {
-            refresh(minecraft, screen);
-            return;
-        }
-        refreshTicks = Math.min(REFRESH_INTERVAL_TICKS, refreshTicks + 1);
-        if (refreshTicks < REFRESH_INTERVAL_TICKS || !screen.beginSnapshotRefresh()) return;
+
+        boolean immediate = ftbqStateDirty || pendingActions.hasExpired(System.nanoTime())
+                || (screen != null && !bridge.hasCurrentContext(screen.snapshot()));
+        int refreshInterval = waiting ? PENDING_REFRESH_INTERVAL_TICKS : REFRESH_INTERVAL_TICKS;
+        refreshTicks = Math.min(refreshInterval, refreshTicks + 1);
+        if (!immediate && refreshTicks < refreshInterval) return;
+        if (screen != null && !(immediate ? screen.beginImmediateSnapshotRefresh() : screen.beginSnapshotRefresh())) return;
+        ftbqStateDirty = false;
         refreshTicks = 0;
         refresh(minecraft, screen);
+    }
+
+    public void onFtbqClientStateChanged() {
+        ftbqStateDirty = true;
     }
 
     private void refresh(Minecraft minecraft, PortholeQuestScreen screen) {
         try {
             QuestLogReadResult result = bridge.capture();
-            if (result.snapshot().isEmpty()) handleUnavailable(minecraft, screen, result.state());
-            else replaceOrUpdate(minecraft, screen, result.snapshot().orElseThrow());
+            if (result.snapshot().isEmpty()) {
+                clearPendingActions();
+                if (screen != null) handleUnavailable(minecraft, screen, result.state());
+                return;
+            }
+            QuestLogSnapshot snapshot = result.snapshot().orElseThrow();
+            if (screen == null) settlePending(snapshot);
+            else replaceOrUpdate(minecraft, screen, snapshot);
         } catch (RuntimeException exception) {
+            clearPendingActions();
             fail(minecraft, screen, exception);
         } finally {
-            screen.finishSnapshotRefresh();
+            if (screen != null) screen.finishSnapshotRefresh();
         }
+    }
+
+    private void dispatch(QuestAction action) {
+        if (Minecraft.getInstance().screen instanceof PortholeQuestScreen screen) dispatch(screen, action);
+    }
+
+    public void dispatch(PortholeQuestScreen screen, QuestAction action) {
+        if (screen == null || Minecraft.getInstance().screen != screen) return;
+        if (!bridge.hasCurrentContext(screen.snapshot())) {
+            clearPendingActions();
+            screen.setPendingActions(pendingActions.actions());
+            ftbqStateDirty = true;
+            return;
+        }
+        if (!pendingActions.begin(action, screen.snapshot(), System.nanoTime())) return;
+        refreshTicks = Math.min(refreshTicks, PENDING_REFRESH_INTERVAL_TICKS - 1);
+        try {
+            actionDispatcher.send(action);
+            screen.setPendingActions(pendingActions.actions());
+            JournalSounds.click();
+        } catch (RuntimeException exception) {
+            pendingActions.remove(action);
+            screen.setPendingActions(pendingActions.actions());
+            PortholeQuest.LOGGER.error("[PortholeQuest R4] Action send failed action={}", action, exception);
+            feedback("message.portholequest.action_failed");
+        }
+    }
+
+    private void settlePending(QuestLogSnapshot snapshot) {
+        long now = System.nanoTime();
+        boolean unconfirmed = false;
+        boolean failed = false;
+        for (QuestAction action : pendingActions.actions()) {
+            var result = pendingActions.confirmation(action, snapshot);
+            if (result == PendingQuestActions.Confirmation.WAITING && !pendingActions.isExpired(action, now)) continue;
+            pendingActions.remove(action);
+            unconfirmed |= result == PendingQuestActions.Confirmation.UNCONFIRMED;
+            failed |= result == PendingQuestActions.Confirmation.WAITING;
+        }
+        if (unconfirmed) feedback("message.portholequest.action_unconfirmed");
+        else if (failed) feedback("message.portholequest.action_failed");
     }
 
     public void onLogout(Minecraft minecraft) {
@@ -130,7 +199,9 @@ public final class QuestLogRefreshCoordinator {
             PortholeQuest.LOGGER.info("[PortholeQuest R4] Rebuilt Screen fileGeneration={} team={}",
                     snapshot.fileGeneration(), snapshot.teamId());
         } else {
+            settlePending(snapshot);
             screen.updateSnapshot(snapshot);
+            screen.setPendingActions(pendingActions.actions());
         }
     }
 
@@ -159,10 +230,18 @@ public final class QuestLogRefreshCoordinator {
         }
     }
 
+    private void clearPendingActions() {
+        if (pendingActions.actions().isEmpty()) return;
+        pendingActions.clear();
+        feedback("message.portholequest.action_unconfirmed");
+    }
+
     private void reset(Minecraft minecraft) {
         bridge.reset();
         refreshTicks = 0;
         awaitingFileGeneration = -1;
+        ftbqStateDirty = false;
+        pendingActions.clear();
         if (minecraft.screen instanceof PortholeQuestScreen) minecraft.setScreen(null);
         session.clear();
     }

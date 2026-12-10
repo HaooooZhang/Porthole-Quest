@@ -36,5 +36,6 @@ public final class PortholeKeyMappings {
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(OPEN);
         event.register(FLOWCHART);
+        event.register(TRACK);
     }
 }

@@ -33,6 +33,7 @@ minecraft {
         }
 
         client {
+            args '--mixin.config', 'portholequest.mixins.json'
             workingDirectory project.file('run/client')
             property 'forge.enabledGameTestNamespaces', mod_id
         }
@@ -105,6 +106,7 @@ tasks.named('processResources', ProcessResources).configure {
 tasks.named('jar', Jar).configure {
     manifest {
         attributes([
+                'MixinConfigs': 'portholequest.mixins.json',
                 'Specification-Title': mod_id,
                 'Specification-Vendor': mod_authors,
                 'Specification-Version': '1',
@@ -149,7 +151,8 @@ def compileChecks = tasks.register('compileChecks', JavaCompile) {
         ChapterGroupTabs: 'model',
         ScreenStateHistory: 'client.screen',
         ScreenRefreshGuard: 'client.screen',
-        QuestFlowchartLayout: 'model'
+        QuestFlowchartLayout: 'model',
+        PendingQuestActions: 'client.sync'
 ].each { name, packageName ->
     def checkTask = tasks.register("check${name}", JavaExec) {
         dependsOn compileChecks
