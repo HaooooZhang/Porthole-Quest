@@ -44,9 +44,9 @@ body {
     overflow-y: auto; overflow-x: hidden;
 }
 #list-entries, #detail-content {
-    /* The read-only journal uses AUI's scrollbar. */
+    /* Keep Apricity's drag target and gutter. The journal draws the atlas art in their place. */
     scrollbar-width: 2px;
-    scrollbar-color: #a79779 transparent;
+    scrollbar-color: transparent transparent;
 }
 .list-divider {
     position: absolute; left: 4px; width: 110px; height: 1px;

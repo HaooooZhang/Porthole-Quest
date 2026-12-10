@@ -13,14 +13,14 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 
 /** A view-owned decoded icon with Minecraft's missing sprite as a fallback. */
-public final class PreparedIcon {
+final class PreparedIcon {
     private Icon icon;
 
     private PreparedIcon(Icon icon) {
         this.icon = icon;
     }
 
-    public static PreparedIcon parse(String json) {
+    static PreparedIcon parse(String json) {
         try {
             return new PreparedIcon(Icon.getIcon(JsonParser.parseString(json)));
         } catch (RuntimeException exception) {
@@ -28,7 +28,7 @@ public final class PreparedIcon {
         }
     }
 
-    public Element createElement(Document document) {
+    Element createElement(Document document) {
         if (icon instanceof ItemIcon item) {
             Item element = new Item(document);
             element.setAttribute("interaction", "none");
@@ -45,7 +45,7 @@ public final class PreparedIcon {
         return null;
     }
 
-    public void draw(GuiGraphics graphics, int x, int y, int width, int height) {
+    void draw(GuiGraphics graphics, int x, int y, int width, int height) {
         if (icon != null) {
             graphics.pose().pushPose();
             try {

@@ -145,7 +145,11 @@ def compileChecks = tasks.register('compileChecks', JavaCompile) {
 [
         ChapterEntryOrder: 'model',
         QuestDescriptionSnapshot: 'model',
-        DetailSelection: 'model'
+        DetailSelection: 'model',
+        ChapterGroupTabs: 'model',
+        ScreenStateHistory: 'client.screen',
+        ScreenRefreshGuard: 'client.screen',
+        QuestFlowchartLayout: 'model'
 ].each { name, packageName ->
     def checkTask = tasks.register("check${name}", JavaExec) {
         dependsOn compileChecks
@@ -154,4 +158,46 @@ def compileChecks = tasks.register('compileChecks', JavaCompile) {
         javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
     }
     tasks.named('check') { dependsOn checkTask }
+}
+
+tasks.named('processResources') {
+    // AUI CSS images resolve beneath its apricity resource root.
+    from('src/main/resources/assets/portholequest/textures/gui/icon/gui.png') {
+        into 'assets/apricityui/apricity/textures/portholequest'
+    }
+    from('src/main/resources/assets/portholequest/textures/gui/overlay/gui.png') {
+        into 'assets/apricityui/apricity/textures/portholequest'
+        rename { 'description-paper.png' }
+    }
+    from('src/main/resources/assets/portholequest/textures/gui/overlay/sprite.png') {
+        into 'assets/apricityui/apricity/textures/portholequest'
+        rename { 'description-sprites.png' }
+    }
+}
+
+// Optional local development tool; uses the production layout and routing without Minecraft.
+def simulatorClasses = layout.buildDirectory.dir('simulator/classes')
+def compileQuestFlowchartSimulator = tasks.register('compileQuestFlowchartSimulator', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('src/simulator/java') { include '**/*.java' }
+    classpath = sourceSets.main.output
+    destinationDirectory = simulatorClasses
+    javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(17) }
+}
+tasks.register('simulateQuestFlowchartLayout', JavaExec) {
+    group = 'development'
+    description = 'Start the interactive quest flowchart simulator on localhost (no Minecraft).'
+    dependsOn compileQuestFlowchartSimulator
+    classpath = files(simulatorClasses, sourceSets.main.output)
+    mainClass = 'ink.myumoon.portholequest.simulator.QuestFlowchartSimulator'
+    args file('src/simulator/web/index.html').absolutePath,
+            providers.gradleProperty('flowchartPort').getOrElse('18333')
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+}
+tasks.register('checkQuestFlowchartSimulator', JavaExec) {
+    group = 'verification'
+    dependsOn compileQuestFlowchartSimulator
+    classpath = files(simulatorClasses, sourceSets.main.output)
+    mainClass = 'ink.myumoon.portholequest.simulator.QuestFlowchartSimulatorCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
 }

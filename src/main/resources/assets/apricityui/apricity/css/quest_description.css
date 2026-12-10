@@ -1,0 +1,28 @@
+html, body, #description-dialog { width: 205px; height: 212px; overflow: hidden; }
+#description-dialog { position: relative; }
+.description-title-clip {
+    position: absolute; left: 12px; top: 8px; width: 170px; height: 10px; overflow: hidden;
+}
+#description-title { position: absolute; left: 0; top: 0; white-space: nowrap; }
+.description-rule {
+    position: absolute; left: 12px; top: 21px; width: 181px; height: 1px;
+}
+#description-content {
+    position: absolute; left: 12px; top: 25px; width: 184px; height: 163px;
+    overflow-x: hidden; overflow-y: auto;
+    /* Match the journal's scrollbar hitbox; the journal atlas supplies the art. */
+    scrollbar-width: 2px; scrollbar-color: transparent transparent;
+}
+#description-page { position: relative; width: 181px; overflow: hidden; }
+.description-line { position: absolute; left: 0; width: 181px; height: 9px; }
+.description-run { position: absolute; top: 0; height: 9px; white-space: pre; }
+.description-link { cursor: pointer; }
+.description-image { position: absolute; image-rendering: pixelated; }
+.description-footer-divider { left: 83px; top: 191px; width: 39px; height: 3px; background-position: -56px -68px; }
+#description-page-number {
+    position: absolute; left: 58px; top: 197px; width: 89px; height: 9px;
+    color: #776c60; text-align: center; pointer-events: none;
+}
+.page-button { position: absolute; top: 192px; width: 23px; height: 13px; cursor: pointer; }
+#description-previous { left: 27px; }
+#description-next { left: 155px; }

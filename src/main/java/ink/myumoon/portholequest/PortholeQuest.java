@@ -17,6 +17,7 @@ public final class PortholeQuest {
 
     public PortholeQuest(FMLJavaModLoadingContext context) {
         IEventBus modEventBus = context.getModEventBus();
+        context.registerConfig(net.minecraftforge.fml.config.ModConfig.Type.CLIENT, Config.SPEC);
         PQRegistries.register(modEventBus);
         modEventBus.addListener(PortholeQuest::buildCreativeTabContents);
     }

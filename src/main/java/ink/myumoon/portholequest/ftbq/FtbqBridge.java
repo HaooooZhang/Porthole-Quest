@@ -12,7 +12,6 @@ import dev.ftb.mods.ftbquests.quest.reward.Reward;
 import dev.ftb.mods.ftbquests.quest.reward.RewardAutoClaim;
 import dev.ftb.mods.ftbquests.quest.reward.RewardClaimType;
 import dev.ftb.mods.ftblibrary.util.client.ImageComponent;
-import dev.ftb.mods.ftblibrary.util.client.ClientTextComponentUtils;
 import ink.myumoon.portholequest.PortholeQuest;
 import ink.myumoon.portholequest.model.QuestLogReadResult;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
@@ -171,7 +170,7 @@ public final class FtbqBridge {
                     if (i < 0) continue;
                     Component source = components.get(i);
                     var lineParts = new ArrayList<QuestLogSnapshot.DescriptionPart>();
-                    appendDescriptionParts(parseDescriptionComponent(source), lineParts, Style.EMPTY, quest.id);
+                    appendDescriptionParts(source, lineParts, Style.EMPTY, quest.id);
                     int firstImage = -1;
                     for (int partIndex = 0; partIndex < lineParts.size(); partIndex++) {
                         if (lineParts.get(partIndex).kind() == QuestLogSnapshot.DescriptionPart.Kind.IMAGE) {
@@ -251,18 +250,6 @@ public final class FtbqBridge {
         }
         if (task instanceof KillTask || task instanceof ObservationTask) return QuestLogSnapshot.TaskAction.PASSIVE;
         return QuestLogSnapshot.TaskAction.SUBMIT;
-    }
-
-    private static Component parseDescriptionComponent(Component source) {
-        MutableComponent result;
-        if (source.getContents() instanceof LiteralContents literal) {
-            result = Component.empty().withStyle(source.getStyle())
-                    .append(ClientTextComponentUtils.parse(literal.text()));
-        } else {
-            result = MutableComponent.create(source.getContents()).withStyle(source.getStyle());
-        }
-        for (Component sibling : source.getSiblings()) result.append(parseDescriptionComponent(sibling));
-        return result;
     }
 
     private static void appendDescriptionParts(Component component,
