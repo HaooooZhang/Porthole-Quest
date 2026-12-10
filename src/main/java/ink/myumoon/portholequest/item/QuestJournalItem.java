@@ -7,7 +7,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.common.NeoForge;
+import net.minecraftforge.common.MinecraftForge;
 
 public final class QuestJournalItem extends Item {
     public QuestJournalItem(Properties properties) {
@@ -16,7 +16,9 @@ public final class QuestJournalItem extends Item {
 
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
-        if (level.isClientSide) NeoForge.EVENT_BUS.post(new QuestJournalOpenEvent(player));
-        return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide);
+        if (level.isClientSide()) {
+            MinecraftForge.EVENT_BUS.post(new QuestJournalOpenEvent(player));
+        }
+        return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide());
     }
 }

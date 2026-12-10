@@ -1,9 +1,9 @@
 package ink.myumoon.portholequest.event;
 
 import net.minecraft.world.entity.player.Player;
-import net.neoforged.bus.api.Event;
+import net.minecraftforge.eventbus.api.Event;
 
-/** Posted by the shared item on the logical client; the client entrypoint owns opening the Screen. */
+/** Posted on the logical client when a player uses the quest journal. */
 public final class QuestJournalOpenEvent extends Event {
     private final Player player;
 

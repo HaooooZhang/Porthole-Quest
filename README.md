@@ -1,25 +1,13 @@
+# Porthole Quest for Forge 1.20.1
 
-Installation information
-=======
+Porthole Quest adds an RPG-style journal for FTB Quests. This branch is being ported from Minecraft 1.21.1 NeoForge. The first milestone registers the Quest Journal in Tools & Utilities and at `portholequest:quest_journal` for commands and FTBQ rewards. The next milestone connects the journal screen.
 
-This template repository can be directly cloned to get you started with a new
-mod. Simply create a new repository cloned from this one, by following the
-instructions provided by [GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template).
+## Installation baseline
 
-Once you have your clone, simply open the repository in the IDE of your choice. The usual recommendation for an IDE is either IntelliJ IDEA or Eclipse.
+Use Minecraft 1.20.1, Forge 47.4.28 and Java 17. Install Porthole Quest, Architectury API 9.2.14, FTB Library 2001.2.13, FTB Teams 2001.3.2, FTB Quests 2001.4.22 and ApricityUI 1.2.9 for Forge on both the client and the server. This ApricityUI release requires matching network channels during the Forge handshake.
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-{this does not affect your code} and then start the process again.
+## Development
 
-Mapping Names:
-============
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/NeoForged/NeoForm/blob/main/Mojang.md
+Run the Gradle Wrapper with JDK 17. `gradlew.bat build` builds the reobfuscated JAR in `build/libs`. `gradlew.bat runClient` uses `run/client`, and `gradlew.bat runServer` uses `run/server`. Both development runs include ApricityUI. On Unix, use `bash ./gradlew` in place of `gradlew.bat`.
 
-Additional Resources: 
-==========
-Community Documentation: https://docs.neoforged.net/  
-NeoForged Discord: https://discord.neoforged.net/
+See the [port plan](docs/implementation/1.20.1-forge-port-plan.md) for the migration order and verification status.
