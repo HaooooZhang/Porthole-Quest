@@ -1,6 +1,6 @@
 # Porthole Quest for Forge 1.20.1
 
-Porthole Quest adds an RPG-style journal for FTB Quests. This branch is being ported from Minecraft 1.21.1 NeoForge. The first milestone registers the Quest Journal in Tools & Utilities and at `portholequest:quest_journal` for commands and FTBQ rewards. The next milestone connects the journal screen.
+Porthole Quest adds an RPG-style journal for FTB Quests. This branch is being ported from Minecraft 1.21.1 NeoForge. Press J in-game or right-click the Quest Journal to browse chapters and tasks synced by FTB Quests. Find the journal in Tools & Utilities or use `portholequest:quest_journal` in commands and FTBQ rewards. This milestone provides the read-only journal.
 
 ## Installation baseline
 

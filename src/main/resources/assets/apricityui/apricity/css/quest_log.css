@@ -1,0 +1,215 @@
+* { box-sizing: border-box; user-select: none; }
+html, body {
+    width: 336px;
+    height: 208px;
+    overflow: hidden;
+}
+body {
+    margin: 0;
+    padding: 0;
+    /* Let ApricityUI bridge to Minecraft's active Font, including resource-pack fallback. */
+    font-family: unset;
+    font-size: 9px;
+    line-height: 9px;
+    color: #423027;
+}
+/* The native background supplies the frame and paper. Keep the 8px content inset. */
+#journal-frame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 336px;
+    height: 208px;
+    padding: 0;
+    border: 8px solid transparent;
+    background: transparent;
+    overflow: hidden;
+}
+#chapter-list {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 120px;
+    height: 192px;
+    overflow: hidden;
+    background: transparent;
+}
+#list-heading {
+    position: absolute; left: 5px; top: 4px; width: 110px; height: 10px;
+    font-weight: 700;
+    white-space: nowrap; overflow: hidden;
+}
+#list-entries {
+    position: absolute; left: 4px; top: 18px; width: 113px; height: 151px;
+    overflow-y: auto; overflow-x: hidden;
+}
+#list-entries, #detail-content {
+    /* The read-only journal uses AUI's scrollbar. */
+    scrollbar-width: 2px;
+    scrollbar-color: #a79779 transparent;
+}
+.list-divider {
+    position: absolute; left: 4px; width: 110px; height: 1px;
+    pointer-events: none;
+}
+#list-heading-divider { top: 15px; background-color: #c4b28d; }
+#list-footer-divider { top: 171px; }
+#list-switches {
+    position: absolute; left: 4px; top: 173px; width: 111px; height: 17px;
+    display: flex; overflow: hidden;
+}
+.filter-button {
+    position: relative; width: 37px; height: 17px; flex-shrink: 0;
+    color: #807460; text-align: center; cursor: pointer;
+}
+.filter-button.selected, .filter-button:hover { color: #423027; }
+.filter-label {
+    position: absolute; left: 0; top: 4px; width: 37px; height: 10px;
+    white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.list-sprite {
+    position: absolute; pointer-events: none; image-rendering: pixelated;
+    background-image: url("../textures/portholequest/gui.png");
+    background-size: 150px 130px; background-repeat: no-repeat;
+}
+.filter-stamp { position: absolute; top: 0; height: 16px; pointer-events: none; }
+.filter-stamp .strip-fragment { height: 16px; }
+.list-dots { background-image: repeating-linear-gradient(90deg, #c4b28d 0px, #c4b28d 1px, transparent 1px, transparent 2px); }
+.chapter-block { width: 110px; margin-bottom: 5px; }
+.chapter-row, .quest-row { position: relative; width: 110px; cursor: pointer; }
+.chapter-row { height: 13px; }
+.quest-row { height: 11px; }
+.chapter-row:hover, .quest-row:hover { background-color: #f0e6c9; }
+.chapter-open { left: 1px; top: 5px; width: 5px; height: 3px; background-position: -2px -2px; }
+.chapter-closed { left: 2px; top: 4px; width: 3px; height: 5px; background-position: -16px -1px; }
+.chapter-leader { position: absolute; height: 1px; pointer-events: none; }
+.chapter-count, .list-title-text {
+    position: absolute; height: 10px; white-space: nowrap; overflow: hidden;
+}
+.left-chapter-title { position: absolute; left: 9px; top: 1px; }
+.list-title-line { position: relative; height: 11px; }
+.list-title-text { left: 0; right: 0; top: 1px; }
+.list-title-highlight { position: absolute; left: -2px; top: 0; height: 10px; pointer-events: none; }
+.strip-fragment { top: 0; height: 10px; }
+.chapter-count { top: 2px; right: 2px; color: #807460; text-align: right; pointer-events: none; }
+.quest-branch { left: 3px; top: 0; width: 3px; height: 11px; background-position: -52px 0; }
+.quest-branch-end { left: 3px; top: 0; width: 3px; height: 6px; background-position: -65px 0; }
+.quest-branch-stem { position: absolute; left: 3px; top: 11px; width: 1px; background-color: #d6c6a4; pointer-events: none; }
+.quest-status { left: 8px; top: 1px; width: 8px; height: 8px; }
+.status-available { background-position: -1px -23px; }
+.status-complete { background-position: -14px -23px; }
+.status-reward { background-position: -27px -23px; }
+.status-locked { background-position: -39px -23px; }
+.left-quest-title { position: absolute; left: 18px; top: 0; }
+.quest-row[data-state="locked"] .left-quest-title { color: #9b8e75; }
+.quest-row[data-state="complete"] .left-quest-title { color: #807460; }
+.current-entry { left: 106px; top: 2px; width: 3px; height: 5px; background-position: -83px 0; }
+#detail-panel {
+    position: absolute;
+    left: 128px;
+    top: 0;
+    width: 192px;
+    height: 192px;
+    padding: 0;
+    overflow: hidden;
+}
+#blank-title { margin-top: 72px; text-align: center; color: #a79779; }
+#blank-image { position: absolute; object-fit: contain; image-rendering: pixelated; }
+#blank-book { position: absolute; left: 0; top: 68px; width: 192px; height: 56px; }
+#blank-book-icon { position: absolute; left: 80px; top: 0; width: 32px; height: 32px; }
+#blank-book-title { position: absolute; left: 8px; top: 38px; width: 176px; height: 18px; overflow: hidden; }
+#detail-header { position: absolute; left: 0; top: 0; width: 192px; height: 64px; overflow: hidden; }
+.detail-icon-frame { left: 83px; top: 10px; width: 26px; height: 26px; background-position: 0 -67px; }
+#detail-icon { position: absolute; left: 88px; top: 15px; width: 16px; height: 16px; }
+#detail-title { position: absolute; left: 8px; top: 38px; width: 176px; height: 10px; overflow: hidden; }
+.detail-title-divider { left: 77px; top: 47px; width: 39px; height: 3px; background-position: -56px -68px; }
+#detail-subtitle {
+    position: absolute; left: 8px; top: 51px; width: 176px; line-height: 9px;
+    text-align: center; color: #807460; overflow: hidden;
+}
+.detail-subtitle-line { display: block; min-height: 9px; line-height: 9px; white-space: nowrap; }
+.detail-page-header.left-stacked .detail-icon-frame { left: 10px; }
+.detail-page-header.left-stacked #detail-icon { left: 15px; }
+.detail-page-header.left-stacked #detail-title { left: 42px; top: 12px; width: auto; }
+.detail-page-header.left-stacked .detail-title-divider { left: 42px; top: 22px; }
+.detail-page-header.left-stacked #detail-subtitle { left: 42px; top: 26px; text-align: left; }
+.detail-page-header.left-stacked.without-subtitle #detail-title { top: 17px; }
+.detail-page-header.left-stacked.without-subtitle .detail-title-divider { top: 27px; }
+.detail-status-stamp { position: absolute; top: 7px; height: 14px; }
+.detail-status-stamp .strip-fragment { height: 14px; }
+.detail-status-stamp-text {
+    position: absolute; left: 3px; right: 3px; top: 3px; height: 9px;
+    text-align: center; white-space: nowrap; overflow: hidden;
+}
+.detail-status-neutral { color: #807460; }
+.detail-status-active { color: #a83e2f; }
+.detail-status-complete { color: #51803f; }
+#detail-content {
+    position: absolute; left: 0; top: 64px; width: 183px; height: 112px; overflow-y: auto; overflow-x: hidden;
+    padding: 0 1px 3px 10px;
+}
+.detail-empty { padding: 6px 4px; color: #a79779; word-break: break-all; text-align: center; }
+.detail-note { padding: 5px 3px; color: #a79779; word-break: break-all; text-align: center; }
+.quest-description { padding: 2px; line-height: 9px; word-break: break-all; }
+.quest-description-line { min-height: 9px; }
+.detail-description-actions { position: relative; height: 15px; margin-bottom: 2px; }
+.detail-expand-button { position: absolute; right: 0; bottom: 0; height: 13px; cursor: pointer; }
+.quest-section-heading { display: flex; align-items: center; gap: 3px; height: 13px; }
+.quest-section-name, .quest-section-count { flex-shrink: 0; white-space: nowrap; }
+.quest-section-dots { flex: 1; min-width: 0; height: 1px; margin-top: 4px; }
+.quest-section-count { color: #807460; }
+.quest-task-row { position: relative; min-height: 21px; padding: 1px 29px 2px 22px; word-break: break-all; }
+.quest-task-divider { height: 1px; }
+.quest-item-slot { left: 0; top: 0; width: 18px; height: 18px; background-position: -31px -68px; }
+.quest-task-row .quest-item-slot { top: 1px; }
+.detail-inline-icon { position: absolute; left: 1px; top: 1px; width: 16px; height: 16px; pointer-events: none; }
+.quest-task-title { min-height: 9px; }
+.quest-task-progress { display: flex; align-items: center; min-height: 9px; gap: 3px; color: #807460; }
+.quest-task-progress-text { min-width: 0; white-space: nowrap; overflow: hidden; }
+.quest-task-complete { color: #51803f; }
+.quest-progress-track { position: relative; height: 3px; flex: 0 0 48px; }
+.quest-progress-fill { position: absolute; left: 0; top: 0; height: 3px; }
+.quest-progress-track .strip-fragment { height: 3px; }
+.quest-task-action {
+    position: absolute; right: 0; top: 4px; height: 13px; color: #807460;
+    overflow: hidden; pointer-events: none;
+}
+.quest-task-action[aria-disabled="false"] { color: #423027; }
+.quest-button-plate { position: absolute; left: 0; top: 0; height: 13px; pointer-events: none; }
+.quest-button-plate .strip-fragment { height: 13px; }
+.quest-button-hover, [aria-disabled="false"]:hover > .quest-button-normal { display: none; }
+[aria-disabled="false"]:hover > .quest-button-hover { display: block; }
+.quest-button-label {
+    position: absolute; top: 2px; left: 3px; right: 3px;
+    text-align: center; white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.quest-reward-grid { display: flex; flex-wrap: wrap; gap: 3px; padding-top: 1px; }
+.quest-reward-card { position: relative; width: 18px; height: 18px; flex: 0 0 18px; }
+.quest-reward-card[aria-disabled="false"]:hover .quest-item-slot { filter: brightness(1.1); }
+.chapter-detail-description { padding: 2px 2px 5px; color: #807460; white-space: pre-wrap; word-break: break-all; }
+.chapter-detail-row { position: relative; min-height: 15px; padding: 3px 3px 3px 13px; cursor: pointer; }
+.chapter-detail-row:hover { background: #f0e6c9; }
+.chapter-detail-title { word-break: break-all; }
+.chapter-detail-row[data-state="locked"] .chapter-detail-title { color: #9b8e75; }
+.chapter-detail-row[data-state="complete"] .chapter-detail-title { color: #807460; }
+.chapter-detail-row .quest-status { left: 1px; top: 3px; }
+.chapter-detail-divider { height: 1px; }
+/* Reserve the rightmost 20px of paper for the 28px corner return control. */
+#detail-footer { position: absolute; left: 10px; top: 176px; width: 162px; height: 16px; display: flex; gap: 4px; overflow: hidden; }
+.detail-action-button {
+    position: relative; width: 79px; height: 13px; flex: 0 0 79px;
+    color: #423027; line-height: 10px; overflow: hidden; pointer-events: none;
+}
+.detail-action-button[aria-disabled="true"] { opacity: 0.78; }
+.detail-action-flowchart { pointer-events: auto; cursor: pointer; }
+.quest-task-action[aria-disabled="false"], .quest-reward-card[aria-disabled="false"], .detail-action-track[aria-disabled="false"] { pointer-events: auto; cursor: pointer; }
+.detail-action-label, .detail-action-key {
+    position: absolute; top: 2px; right: 3px; width: auto; height: 10px;
+    white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.detail-action-label { left: 11px; text-align: left; }
+.detail-action-key { color: #807460; text-align: right; }
+.quest-track-mark { left: 4px; top: 3px; width: 5px; height: 7px; background-position: -96px -104px; }
+.detail-flowchart-mark { left: 3px; top: 3px; width: 7px; height: 7px; background-position: -108px -104px; }
+.detail-context { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 1px solid #624331; pointer-events: none; }
+.empty-row { height: 100%; display: flex; align-items: center; justify-content: center; }

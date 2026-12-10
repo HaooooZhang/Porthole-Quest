@@ -132,3 +132,26 @@ publishing {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+def checkClasses = layout.buildDirectory.dir('checks/classes')
+def compileChecks = tasks.register('compileChecks', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('src/check/java') { include '**/*Check.java' }
+    classpath = sourceSets.main.output
+    destinationDirectory = checkClasses
+    javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(17) }
+}
+
+[
+        ChapterEntryOrder: 'model',
+        QuestDescriptionSnapshot: 'model',
+        DetailSelection: 'model'
+].each { name, packageName ->
+    def checkTask = tasks.register("check${name}", JavaExec) {
+        dependsOn compileChecks
+        classpath = files(checkClasses, sourceSets.main.output)
+        mainClass = "ink.myumoon.portholequest.${packageName}.${name}Check"
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    }
+    tasks.named('check') { dependsOn checkTask }
+}

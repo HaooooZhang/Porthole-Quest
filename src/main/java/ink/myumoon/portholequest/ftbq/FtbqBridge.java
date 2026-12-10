@@ -1,0 +1,342 @@
+package ink.myumoon.portholequest.ftbq;
+
+import dev.ftb.mods.ftbquests.client.ClientQuestFile;
+import dev.ftb.mods.ftbquests.quest.Chapter;
+import dev.ftb.mods.ftbquests.quest.Quest;
+import dev.ftb.mods.ftbquests.quest.TeamData;
+import dev.ftb.mods.ftbquests.quest.task.Task;
+import dev.ftb.mods.ftbquests.quest.task.ItemTask;
+import dev.ftb.mods.ftbquests.quest.task.KillTask;
+import dev.ftb.mods.ftbquests.quest.task.ObservationTask;
+import dev.ftb.mods.ftbquests.quest.reward.Reward;
+import dev.ftb.mods.ftbquests.quest.reward.RewardAutoClaim;
+import dev.ftb.mods.ftbquests.quest.reward.RewardClaimType;
+import dev.ftb.mods.ftblibrary.util.client.ImageComponent;
+import dev.ftb.mods.ftblibrary.util.client.ClientTextComponentUtils;
+import ink.myumoon.portholequest.PortholeQuest;
+import ink.myumoon.portholequest.model.QuestLogReadResult;
+import ink.myumoon.portholequest.model.QuestLogSnapshot;
+import ink.myumoon.portholequest.model.ChapterEntryOrder;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.contents.LiteralContents;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.UUID;
+
+import static ink.myumoon.portholequest.model.QuestLogReadResult.State;
+
+/** Physical-client adapter in the integration package. Never load from a common/server entrypoint. */
+public final class FtbqBridge {
+    private ClientQuestFile observedFile;
+    private long fileGeneration;
+
+    public long fileGeneration() {
+        return fileGeneration;
+    }
+
+    public boolean hasCurrentContext(QuestLogSnapshot snapshot) {
+        if (!ClientQuestFile.exists() || ClientQuestFile.INSTANCE != observedFile
+                || snapshot.fileGeneration() != fileGeneration) return false;
+        TeamData data = registeredTeam(observedFile);
+        return data != null && !data.isLocked() && snapshot.teamId().equals(data.getTeamId());
+    }
+
+    private static TeamData registeredTeam(ClientQuestFile file) {
+        TeamData data = file.selfTeamData;
+        // The temporary team created by onReplaced has yet to be registered by syncTeamData.
+        return data != null && data.getFile() == file && file.getNullableTeamData(data.getTeamId()) == data
+                ? data : null;
+    }
+
+    public QuestLogReadResult capture() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!minecraft.isSameThread()) {
+            throw new IllegalStateException("Read FTBQ client state on the client thread");
+        }
+        if (minecraft.level == null || minecraft.player == null || minecraft.getConnection() == null) {
+            reset();
+            return QuestLogReadResult.unavailable(State.NO_WORLD);
+        }
+        if (!ClientQuestFile.exists()) {
+            reset();
+            return QuestLogReadResult.unavailable(State.MISSING_QUESTS);
+        }
+        ClientQuestFile file = ClientQuestFile.INSTANCE;
+        if (file != observedFile) {
+            observedFile = file;
+            fileGeneration++;
+        }
+        TeamData data = registeredTeam(file);
+        if (data == null) return QuestLogReadResult.unavailable(State.LOADING_TEAM);
+        if (data.isLocked()) return QuestLogReadResult.unavailable(State.LOCKED);
+
+        UUID playerId = minecraft.player.getUUID();
+        var groups = new ArrayList<QuestLogSnapshot.Group>();
+        var chapterHeaders = new HashMap<Long, QuestLogSnapshot.ChapterHeader>();
+        var questHeaders = new HashMap<Long, QuestLogSnapshot.QuestHeader>();
+        var questDetails = new HashMap<Long, QuestLogSnapshot.QuestDetail>();
+        var graphQuests = new LinkedHashMap<Long, QuestLogSnapshot.GraphQuest>();
+        int groupIndex = 0;
+        for (var group : file.getChapterGroups()) {
+            int fileOrder = groupIndex++;
+            if (!group.isValid() || !group.isVisible(data)) continue;
+            var chapters = new ArrayList<QuestLogSnapshot.Chapter>();
+            for (Chapter chapter : group.getVisibleChapters(data)) {
+                // Editor privileges must not reveal content hidden from the journal's player view.
+                if (!chapter.isValid() || !chapter.isVisible(data) || !chapter.hasAnyVisibleChildren()) continue;
+                var definitions = new ArrayList<ChapterEntryOrder.Definition>();
+                var visibleEntries = new HashMap<Long, QuestLogSnapshot.Entry>();
+                for (Quest quest : chapter.getQuests()) {
+                    if (!quest.isValid()) continue;
+                    definitions.add(definition(quest.id, quest));
+                    if (quest.isVisible(data)) {
+                        visibleEntries.put(quest.id, entry(quest.id, chapter.id, quest, false, data, playerId));
+                    }
+                }
+                for (var link : chapter.getQuestLinks()) {
+                    if (!link.isValid()) continue;
+                    link.getQuest().filter(Quest::isValid).ifPresent(quest -> {
+                        definitions.add(definition(link.id, quest));
+                        if (link.isVisible(data) && quest.isVisible(data)) {
+                            visibleEntries.put(link.id, entry(link.id, chapter.id, quest, true, data, playerId));
+                        }
+                    });
+                }
+                var entries = ChapterEntryOrder.sort(definitions).stream()
+                        .map(definition -> visibleEntries.get(definition.entryId()))
+                        .filter(java.util.Objects::nonNull).toList();
+                if (!entries.isEmpty()) {
+                    chapters.add(new QuestLogSnapshot.Chapter(chapter.id, group.id,
+                            chapter.getTitle().getString(), entries));
+                    chapterHeaders.put(chapter.id, new QuestLogSnapshot.ChapterHeader(
+                            String.join("\n", chapter.getRawSubtitle()), chapter.getIcon().getJson().toString(),
+                            data.isStarted(chapter), data.isCompleted(chapter)));
+                    for (var entry : entries) {
+                        if (questHeaders.containsKey(entry.questId())) continue;
+                        Quest quest = file.getQuest(entry.questId());
+                        if (quest == null) continue;
+                        // Native QuestButton exposes subtitle in its Tooltip independently of description hiding.
+                        // The D3 detail snapshot applies hideTextUntilComplete to the body below.
+                        boolean nonBinary = quest.getTasks().size() > 1
+                                || quest.getTasks().stream().anyMatch(task -> task.getMaxProgress() > 1);
+                        boolean detailsAvailable = !quest.hideDetailsUntilStartable() || data.canStartTasks(quest);
+                        questHeaders.put(quest.id, new QuestLogSnapshot.QuestHeader(
+                                quest.getSubtitle().getString(),
+                                quest.getIcon().getJson().toString(), detailsAvailable,
+                                QuestLogSnapshot.hasIntermediateProgress(entry.started(), entry.completed(),
+                                        entry.progressPercent(), nonBinary)));
+                    graphQuests.putIfAbsent(quest.id, graphQuest(quest, chapter.id, group.id, entry,
+                            detailsAvailable, data, graphQuests.size()));
+                        // Do not copy hidden descriptions, Tasks or Rewards into the
+                        // detached UI snapshot when FTBQ denies opening the details.
+                        if (detailsAvailable) questDetails.put(quest.id,
+                                detail(quest, data, playerId));
+                    }
+                }
+            }
+            if (!chapters.isEmpty()) {
+                Component title = group.isDefaultGroup()
+                        ? Component.translatable("ui.portholequest.group.general")
+                        : group.getTitle();
+                groups.add(new QuestLogSnapshot.Group(group.id, title.getString(), fileOrder, chapters));
+            }
+        }
+        return QuestLogReadResult.ready(new QuestLogSnapshot(fileGeneration, data.getTeamId(), file.isPauseGame(), groups,
+                chapterHeaders, questHeaders, questDetails, file.getTitle().getString(), file.getIcon().getJson().toString(),
+                List.copyOf(graphQuests.values())));
+    }
+
+    private static QuestLogSnapshot.QuestDetail detail(Quest quest, TeamData data, UUID playerId) {
+        boolean hideText = quest.getHideTextUntilComplete().get(false)
+                && !data.isCompleted(quest);
+        var rawDescription = quest.getRawDescription();
+        boolean paginated = rawDescription.stream().anyMatch("{@pagebreak}"::equals);
+        boolean complexDescription = rawDescription.stream().anyMatch(line ->
+                line.contains("{image:") || line.contains("{@image:") || line.contains("{click:")
+                        || line.contains("{@link:") || line.contains("{@quest:"));
+        var descriptionPages = new ArrayList<QuestLogSnapshot.DescriptionPage>();
+        var descriptionLines = new ArrayList<String>();
+        if (!hideText) {
+            List<Component> components = quest.getDescription();
+            for (var pageIndex : quest.buildDescriptionIndex()) {
+                var pageParts = new ArrayList<QuestLogSnapshot.DescriptionPart>();
+                boolean previousLineWasImage = false;
+                for (int i = pageIndex.getFirst(); i <= pageIndex.getSecond() && i < components.size(); i++) {
+                    if (i < 0) continue;
+                    Component source = components.get(i);
+                    var lineParts = new ArrayList<QuestLogSnapshot.DescriptionPart>();
+                    appendDescriptionParts(parseDescriptionComponent(source), lineParts, Style.EMPTY, quest.id);
+                    int firstImage = -1;
+                    for (int partIndex = 0; partIndex < lineParts.size(); partIndex++) {
+                        if (lineParts.get(partIndex).kind() == QuestLogSnapshot.DescriptionPart.Kind.IMAGE) {
+                            firstImage = partIndex;
+                            break;
+                        }
+                    }
+                    boolean containsImage = firstImage >= 0;
+                    if (containsImage) {
+                        QuestLogSnapshot.DescriptionPart image = lineParts.get(firstImage);
+                        lineParts.clear();
+                        lineParts.add(image);
+                    }
+                    if (!containsImage && source.getString().isBlank() && lineParts.isEmpty()) {
+                        lineParts.add(QuestLogSnapshot.DescriptionPart.text(
+                                new com.google.gson.JsonPrimitive("").toString()));
+                    }
+                    if (!pageParts.isEmpty() && !previousLineWasImage && !containsImage) {
+                        pageParts.add(QuestLogSnapshot.DescriptionPart.text(
+                                new com.google.gson.JsonPrimitive("\n").toString()));
+                    }
+                    if (lineParts.isEmpty()) continue;
+                    descriptionLines.add(source.getString());
+                    pageParts.addAll(lineParts);
+                    previousLineWasImage = containsImage;
+                }
+                descriptionPages.add(new QuestLogSnapshot.DescriptionPage(pageParts));
+            }
+        }
+        var description = descriptionPages.isEmpty() ? new QuestLogSnapshot.Description(List.of())
+                : new QuestLogSnapshot.Description(descriptionPages);
+
+        var tasks = new ArrayList<QuestLogSnapshot.TaskDetail>();
+        boolean sequential = quest.getRequireSequentialTasks();
+        for (Task task : quest.getTasks()) {
+            boolean completed = data.isCompleted(task);
+            String typeTitle = task.getType().getDisplayName().getString();
+            String title = task.getTitle().getString();
+            if (title.isBlank()) title = typeTitle;
+            boolean canSubmit = task.isValid() && data.canStartTasks(quest) && !completed;
+            if (task instanceof ItemTask itemTask && itemTask.isTaskScreenOnly()) canSubmit = false;
+            tasks.add(new QuestLogSnapshot.TaskDetail(task.id, task.getType().getTypeId().toString(), typeTitle, title,
+                    task.getAltIcon().getJson().toString(), data.getProgress(task), task.getMaxProgress(), completed,
+                    task.isOptionalForProgression(data), task.autoSubmitOnPlayerTick() > 0, task.hideProgressNumbers(),
+                    task.consumesResources(), taskAction(task), canSubmit));
+            // This mirrors ViewQuestPanel: sequential quests expose the first
+            // unfinished task and do not leak later conditions into the journal.
+            if (sequential && !completed) break;
+        }
+
+        var rewards = new ArrayList<QuestLogSnapshot.RewardDetail>();
+        for (Reward reward : quest.getRewards()) {
+            RewardAutoClaim autoClaim = reward.getAutoClaimType();
+            if (autoClaim == RewardAutoClaim.INVISIBLE || data.isRewardBlocked(reward)) continue;
+            RewardClaimType claimType = data.getClaimType(playerId, reward);
+            QuestLogSnapshot.RewardState state = switch (claimType) {
+                case CAN_CLAIM -> QuestLogSnapshot.RewardState.CAN_CLAIM;
+                case CLAIMED -> QuestLogSnapshot.RewardState.CLAIMED;
+                default -> QuestLogSnapshot.RewardState.CANT_CLAIM;
+            };
+            String typeTitle = reward.getType().getDisplayName().getString();
+            String title = reward.getTitle().getString();
+            if (title.isBlank()) title = typeTitle;
+            rewards.add(new QuestLogSnapshot.RewardDetail(reward.id, reward.getType().getTypeId().toString(),
+                    typeTitle, title, reward.getAltIcon().getJson().toString(), state, autoClaim.name(),
+                    reward.getButtonText()));
+        }
+        return new QuestLogSnapshot.QuestDetail(descriptionLines, hideText, complexDescription, paginated,
+                description, tasks, rewards);
+    }
+
+    private static QuestLogSnapshot.TaskAction taskAction(Task task) {
+        if (task.autoSubmitOnPlayerTick() > 0) return QuestLogSnapshot.TaskAction.AUTOMATIC;
+        if (task instanceof ItemTask itemTask) {
+            return itemTask.submitItemsOnInventoryChange() && !itemTask.isTaskScreenOnly()
+                    ? QuestLogSnapshot.TaskAction.AUTOMATIC : QuestLogSnapshot.TaskAction.SUBMIT;
+        }
+        if (task instanceof KillTask || task instanceof ObservationTask) return QuestLogSnapshot.TaskAction.PASSIVE;
+        return QuestLogSnapshot.TaskAction.SUBMIT;
+    }
+
+    private static Component parseDescriptionComponent(Component source) {
+        MutableComponent result;
+        if (source.getContents() instanceof LiteralContents literal) {
+            result = Component.empty().withStyle(source.getStyle())
+                    .append(ClientTextComponentUtils.parse(literal.text()));
+        } else {
+            result = MutableComponent.create(source.getContents()).withStyle(source.getStyle());
+        }
+        for (Component sibling : source.getSiblings()) result.append(parseDescriptionComponent(sibling));
+        return result;
+    }
+
+    private static void appendDescriptionParts(Component component,
+                                               List<QuestLogSnapshot.DescriptionPart> parts,
+                                               Style inheritedStyle, long questId) {
+        Style style = component.getStyle().applyTo(inheritedStyle);
+        if (component.getContents() instanceof ImageComponent image) {
+            String iconJson = "{}";
+            try {
+                if (image.image != null) iconJson = image.image.getJson().toString();
+            } catch (RuntimeException exception) {
+                PortholeQuest.LOGGER.warn("Invalid FTBQ description image on quest {}", questId, exception);
+            }
+            parts.add(QuestLogSnapshot.DescriptionPart.image(iconJson,
+                    image.width, image.height, image.align.name(), image.fit));
+            return;
+        } else if (!(component.getContents() instanceof LiteralContents literal)
+                || !literal.text().isEmpty()) {
+            MutableComponent leaf = MutableComponent.create(component.getContents()).withStyle(style);
+            String componentJson;
+            try {
+                componentJson = Component.Serializer.toJson(leaf);
+            } catch (RuntimeException exception) {
+                PortholeQuest.LOGGER.warn("Could not serialize FTBQ description component on quest {}", questId, exception);
+                componentJson = new com.google.gson.JsonPrimitive(leaf.getString()).toString();
+            }
+            parts.add(QuestLogSnapshot.DescriptionPart.text(componentJson));
+        }
+        for (Component sibling : component.getSiblings()) {
+            appendDescriptionParts(sibling, parts, style, questId);
+        }
+    }
+
+    private static ChapterEntryOrder.Definition definition(long entryId, Quest quest) {
+        // Non-Quest dependencies still govern FTBQ unlocks, but do not create list rows.
+        return new ChapterEntryOrder.Definition(entryId, quest.id,
+                quest.streamDependencies().filter(Quest.class::isInstance).map(dependency -> dependency.id).toList());
+    }
+
+    private static QuestLogSnapshot.GraphQuest graphQuest(Quest quest, long chapterId, long groupId,
+                                                          QuestLogSnapshot.Entry entry,
+                                                          boolean detailsAvailable, TeamData data, int stableOrder) {
+        var dependencies = quest.streamDependencies()
+                .filter(Quest.class::isInstance)
+                .map(Quest.class::cast)
+                .filter(dependency -> dependency.isValid() && dependency.isVisible(data))
+                .map(dependency -> dependency.id)
+                .toList();
+        var dependants = quest.getDependants().stream()
+                .filter(Quest.class::isInstance)
+                .map(Quest.class::cast)
+                .filter(dependant -> dependant.isValid() && dependant.isVisible(data))
+                .map(dependant -> dependant.id)
+                .toList();
+        return new QuestLogSnapshot.GraphQuest(quest.id, chapterId, groupId, quest.getTitle().getString(),
+                quest.getIcon().getJson().toString(), detailsAvailable, entry.started(), entry.completed(),
+                entry.canStart(), entry.progressPercent(), entry.unclaimedRewards(), entry.pinned(), stableOrder,
+                dependencies, dependants, entry.state());
+    }
+
+    private static QuestLogSnapshot.Entry entry(long entryId, long chapterId, Quest quest,
+                                                 boolean link, TeamData data, UUID playerId) {
+        boolean started = data.isStarted(quest);
+        boolean completed = data.isCompleted(quest);
+        boolean canStart = data.canStartTasks(quest);
+        boolean unclaimedRewards = data.hasUnclaimedRewards(playerId, quest);
+        var state = QuestLogSnapshot.QuestState.from(started, completed, canStart, unclaimedRewards);
+        return new QuestLogSnapshot.Entry(entryId, quest.id, chapterId,
+                quest.getTitle().getString(), link, started, completed, canStart,
+                data.getRelativeProgress(quest), unclaimedRewards,
+                ClientQuestFile.isQuestPinned(quest.id), state);
+    }
+
+    public void reset() {
+        observedFile = null;
+    }
+}
