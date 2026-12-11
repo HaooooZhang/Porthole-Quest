@@ -1,5 +1,8 @@
 {
   "portholequest.configuration.title": "Porthole Quest Configuration",
+  "portholequest.configuration.hud": "HUD",
+  "portholequest.configuration.replacePinnedQuestHud": "Restyle pinned quests",
+  "portholequest.configuration.replacePinnedQuestHud.tooltip": "Use the Porthole Quest design for the FTB Quests HUD.",
   "portholequest.configuration.journal": "Quest Journal",
   "portholequest.configuration.journal.tooltip": "Configure the client journal appearance.",
   "portholequest.configuration.defaultListFilter": "Initial list filter",

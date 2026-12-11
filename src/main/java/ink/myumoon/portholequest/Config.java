@@ -31,6 +31,7 @@ public final class Config {
     public static final ModConfigSpec.BooleanValue SHOW_CHAPTER_PROGRESS;
     public static final ModConfigSpec.BooleanValue SHOW_CHAPTER_DETAIL_PROGRESS;
     public static final ModConfigSpec.BooleanValue FLOWCHART_ENABLED;
+    public static final ModConfigSpec.BooleanValue REPLACE_PINNED_QUEST_HUD;
     public static final ModConfigSpec.EnumValue<DetailHeaderLayout> QUEST_DETAIL_HEADER_LAYOUT;
     public static final ModConfigSpec.EnumValue<DetailHeaderLayout> CHAPTER_DETAIL_HEADER_LAYOUT;
     public static final ModConfigSpec.IntValue MAX_DETAIL_HISTORY;
@@ -86,6 +87,10 @@ public final class Config {
                 .defineInRange("blankDetailTextureWidth", 160, 1, 4096);
         BLANK_DETAIL_TEXTURE_HEIGHT = builder.comment("Source texture height in pixels.")
                 .defineInRange("blankDetailTextureHeight", 60, 1, 4096);
+        builder.pop();
+        builder.push("hud");
+        REPLACE_PINNED_QUEST_HUD = builder.comment("Use the Porthole Quest style for the FTB Quests pinned HUD.")
+                .define("replacePinnedQuestHud", false);
         builder.pop();
         SPEC = builder.build();
     }

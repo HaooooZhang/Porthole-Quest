@@ -287,8 +287,8 @@ public final class QuestDetailView {
                     pose.pushPose();
                     pose.translate((float) rect.x, (float) rect.y, 0);
                     pose.pushPose();
-                    // Keep item-model depth between the paper and the corner return button.
-                    pose.scale(1, 1, 0.2F);
+                    // Compress GUI depth without changing the item model's lighting normals.
+                    pose.last().pose().scale(1, 1, 0.2F);
                     placement.icon().draw(graphics, 0, 0, 16, 16);
                     pose.popPose();
                     pose.translate(0, 0, 40);

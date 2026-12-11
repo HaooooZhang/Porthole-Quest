@@ -4,6 +4,7 @@ import com.sighs.apricityui.resource.Font;
 import ink.myumoon.portholequest.client.input.PortholeKeyMappings;
 import ink.myumoon.portholequest.client.screen.PortholeQuestScreen;
 import ink.myumoon.portholequest.client.sync.QuestLogController;
+import ink.myumoon.portholequest.client.ui.PinnedQuestHud;
 import ink.myumoon.portholequest.ftbq.FtbqBridge;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
@@ -26,6 +27,7 @@ public final class PortholeQuestClient {
         modEventBus.addListener(PortholeQuestClient::registerClientReloadListeners);
         var controller = new QuestLogController(new FtbqBridge());
         NeoForge.EVENT_BUS.addListener(controller::onClientTick);
+        NeoForge.EVENT_BUS.addListener(PinnedQuestHud::onClientTick);
         NeoForge.EVENT_BUS.addListener(controller::onJournalUse);
         NeoForge.EVENT_BUS.addListener(controller::onLogout);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, PortholeQuestScreen::onDialogKeyPressed);
