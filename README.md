@@ -1,25 +1,71 @@
+# Porthole Quest
 
-Installation information
-=======
+**Your next quest mod is the one you already know.**
 
-This template repository can be directly cloned to get you started with a new
-mod. Simply create a new repository cloned from this one, by following the
-instructions provided by [GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template).
+Porthole Quest adds an RPG-style quest journal to **FTB Quests**. Press **J** to browse chapters, read quest descriptions, submit items, and claim rewards. Your team keeps the same progress, and modpack authors can keep using the FTB Quests editor.
 
-Once you have your clone, simply open the repository in the IDE of your choice. The usual recommendation for an IDE is either IntelliJ IDEA or Eclipse.
+## The quest journal
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-{this does not affect your code} and then start the process again.
+Browse chapters and quests on the left and read the selected quest on the right. Use the tabs to switch between chapter groups or filter the list by quest status. Longer descriptions open in a separate reader with pages you can turn at your own pace.
 
-Mapping Names:
-============
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/NeoForged/NeoForm/blob/main/Mojang.md
+### Familiar by design
 
-Additional Resources: 
-==========
-Community Documentation: https://docs.neoforged.net/  
-NeoForged Discord: https://discord.neoforged.net/
+Keep writing quests in FTB Quests, including formatted text and images. Porthole Quest uses the existing descriptions, objectives, dependencies, and rewards to build each journal entry. You don't need to maintain a second set of descriptions or configure individual pages.
+
+### Quest tracking
+
+Select a quest and press **Space** to pin it to your HUD. Press **Space** again to unpin it. The standard FTB Quests HUD stays active by default. To use the journal's visual style for pinned quests, enable `hud.replacePinnedQuestHud` in the client configuration.
+
+### Quest flowchart
+
+Press **X** on a chapter or quest to see how quests connect. Follow a branch back to its prerequisites or look ahead to see what comes next. Porthole Quest lays out the chart automatically using the dependencies defined in FTB Quests.
+
+## Installation
+
+Use the builds for **Minecraft 1.21.1** and **NeoForge**. For multiplayer, install Porthole Quest on both the client and the server.
+
+| Component | Version | Install on |
+| --- | --- | --- |
+| NeoForge | 21.1.256 or later | Client and server |
+| Java | 21 | Client and server |
+| Porthole Quest | Matching versions | Client and server |
+| FTB Quests | 2101.1.27 or later | Client and server |
+| Architectury API, FTB Library, FTB Teams | Compatible with your FTB Quests build | Client and server |
+| ApricityUI | 1.2.9 or later | Client only |
+
+## Default controls
+
+| Key | Action |
+| --- | --- |
+| **J** | Open the quest journal in game |
+| **X** | Open the flowchart for the selected chapter or quest |
+| **Space** | Pin or unpin the selected quest |
+
+You can rebind these keys in Minecraft's controls or right-click the **Quest Journal** item to open the journal.
+
+## For modpack authors
+
+The Quest Journal (`portholequest:quest_journal`) is available in the **Tools & Utilities** creative tab and has no default crafting recipe. You can give it to players as a starting item or offer it as an FTB Quests reward.
+
+To customize the journal, edit `config/portholequest-client.toml` on the client. Here are a few settings you can include in your pack.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `journal.defaultChapterExpanded` | `true` | Start with chapters expanded |
+| `journal.showChapterProgress` | `false` | Show progress in the chapter list |
+| `journal.showChapterDetailProgress` | `true` | Show progress on the chapter detail page |
+| `journal.flowchartEnabled` | `true` | Set to `false` to hide the flowchart button and disable its shortcut |
+| `hud.replacePinnedQuestHud` | `false` | Use the Porthole Quest HUD for pinned quests |
+
+## Development
+
+Use JDK 21 and the included Gradle Wrapper. On Windows, replace `./gradlew` with `.\gradlew.bat`.
+
+```sh
+./gradlew build
+./gradlew check checkQuestFlowchartSimulator
+./gradlew runClient
+./gradlew runServer
+```
+
+The build writes the mod JAR to `build/libs/`. The flowchart simulator checks the layout of quest nodes and connections.

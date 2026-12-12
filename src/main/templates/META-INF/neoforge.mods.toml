@@ -46,7 +46,7 @@ authors="HaooooZhang, skyraah"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
-Reframe the FTB Quest as an RPG like Quest Journal.
+An RPG-style quest journal that reimagines the FTB Quests experience.
 '''
 
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.
