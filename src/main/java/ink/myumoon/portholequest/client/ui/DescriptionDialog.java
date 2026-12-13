@@ -289,7 +289,8 @@ public final class DescriptionDialog {
             span.setInlineStyleProperty("color", "inherit");
         }
         if (style.isBold()) span.setInlineStyleProperty("font-weight", "700");
-        if (style.isItalic()) span.setInlineStyleProperty("font-style", "italic");
+        // ApricityUI maps oblique to Minecraft's italic glyphs.
+        if (style.isItalic()) span.setInlineStyleProperty("font-style", "oblique");
         String decoration = highlighted || style.isUnderlined() ? "underline" : "none";
         if (style.isStrikethrough()) decoration = decoration.equals("none") ? "line-through" : decoration + " line-through";
         span.setInlineStyleProperty("text-decoration", decoration);
