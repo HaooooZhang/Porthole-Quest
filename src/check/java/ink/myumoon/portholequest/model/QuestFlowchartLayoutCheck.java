@@ -22,6 +22,26 @@ public final class QuestFlowchartLayoutCheck {
                 quest(40, 500, List.of(20L), List.of(), 8)));
 
         var chapterGraph = QuestFlowchartLayout.forChapter(snapshot, 100);
+        var shape = new QuestFlowchartLayout.Shape(100, snapshot.graphQuests().stream()
+                .filter(q -> q.questId() <= 20)
+                .map(q -> new QuestFlowchartLayout.Vertex(q.questId(), q.chapterId() == 100,
+                        q.dependencyQuestIds(), q.dependantQuestIds())).toList());
+        var geometry = QuestFlowchartLayout.compute(shape);
+        require(geometry.project(snapshot, 100, null).equals(chapterGraph),
+                "Full projection retains every legacy coordinate and route");
+        var partialChapter = new QuestLogSnapshot.Chapter(100, 10, "Chapter", List.of(
+                entry(1, 100), entry(2, 100), entry(4, 100)));
+        var partial = new QuestLogSnapshot(1, snapshot.teamId(), false,
+                List.of(new QuestLogSnapshot.Group(10, "Group", 0, List.of(partialChapter))),
+                Map.of(), Map.of(), Map.of(), "Book", "{}", snapshot.graphQuests());
+        var projected = geometry.project(partial, 100, 2L);
+        require(projected.node(3) == null && projected.node(20) == null,
+                "Hidden member and its exclusively connected external neighbour are absent");
+        require(projected.anchorQuestId() == 2L && projected.verticalAnchorQuestId() == 2L, "Focus is per opening");
+        require(projected.nodes().stream().allMatch(n -> n.equals(chapterGraph.node(n.quest().questId()))),
+                "Unlocking a hidden branch cannot move visible nodes");
+        require(projected.edges().size() == 2 && projected.edges().stream().allMatch(e ->
+                projected.route(e).equals(chapterGraph.route(e))), "Visible paths remain identical");
         require(ids(chapterGraph).equals(List.of(1L, 2L, 3L, 4L, 10L, 20L)),
                 "Chapter graph contains its quests and one-hop adjacent quests only: " + ids(chapterGraph));
         require(chapterGraph.nodes().stream().filter(node -> node.quest().questId() == 1).count() == 1,

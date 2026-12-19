@@ -10,7 +10,15 @@ import java.util.UUID;
 public record QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGame, List<Group> groups,
                                Map<Long, ChapterHeader> chapterHeaders, Map<Long, QuestHeader> questHeaders,
                                Map<Long, QuestDetail> questDetails, String bookTitle, String bookIconJson,
-                               List<GraphQuest> graphQuests) {
+                               List<GraphQuest> graphQuests, String selectedIconJson) {
+    public QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGame, List<Group> groups,
+                            Map<Long, ChapterHeader> chapterHeaders, Map<Long, QuestHeader> questHeaders,
+                            Map<Long, QuestDetail> questDetails, String bookTitle, String bookIconJson,
+                            List<GraphQuest> graphQuests) {
+        this(fileGeneration, teamId, pauseGame, groups, chapterHeaders, questHeaders, questDetails,
+                bookTitle, bookIconJson, graphQuests, "");
+    }
+
     public QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGame, List<Group> groups) {
         this(fileGeneration, teamId, pauseGame, groups, Map.of(), Map.of(), Map.of(), "Quest Journal",
                 "{\"id\":\"ftbquests:textures/item/book.png\"}", List.of());
@@ -47,6 +55,13 @@ public record QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGa
         Objects.requireNonNull(bookIconJson);
     }
 
+    public boolean isPinned(long questId) {
+        for (var group : groups) for (var chapter : group.chapters()) {
+            for (var entry : chapter.entries()) if (entry.questId() == questId) return entry.pinned();
+        }
+        return false;
+    }
+
     /** JSON is FTB Library's detached icon representation, never a live quest/icon object. */
     public record ChapterHeader(String subtitle, String iconJson, boolean started, boolean completed) {
         public ChapterHeader(String iconJson, boolean started, boolean completed) {
@@ -59,10 +74,9 @@ public record QuestLogSnapshot(long fileGeneration, UUID teamId, boolean pauseGa
         }
     }
 
-    public record QuestHeader(String subtitle, String iconJson, boolean detailsAvailable, boolean showProgress) {
+    public record QuestHeader(String subtitle, boolean detailsAvailable, boolean showProgress) {
         public QuestHeader {
             Objects.requireNonNull(subtitle);
-            Objects.requireNonNull(iconJson);
         }
     }
 

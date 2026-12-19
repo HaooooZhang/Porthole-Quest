@@ -16,9 +16,13 @@ public final class PendingQuestActions {
 
     public boolean begin(QuestAction action, QuestLogSnapshot snapshot, long nowNanos) {
         if (pending.containsKey(action)) return false;
-        Object before = fingerprint(action, snapshot);
+        return begin(action, snapshot.fileGeneration(), snapshot.teamId(), fingerprint(action, snapshot), nowNanos);
+    }
+
+    public boolean begin(QuestAction action, long generation, UUID team, QuestAction.State before, long nowNanos) {
+        if (pending.containsKey(action)) return false;
         if (before == null) return false;
-        pending.put(action, new Pending(nowNanos + TIMEOUT_NANOS, snapshot.fileGeneration(), snapshot.teamId(),
+        pending.put(action, new Pending(nowNanos + TIMEOUT_NANOS, generation, team,
                 before));
         return true;
     }
@@ -27,16 +31,20 @@ public final class PendingQuestActions {
     public Set<QuestAction> actions() { return Set.copyOf(pending.keySet()); }
 
     public Confirmation confirmation(QuestAction action, QuestLogSnapshot snapshot) {
+        return confirmation(action, snapshot.fileGeneration(), snapshot.teamId(), fingerprint(action, snapshot));
+    }
+
+    public Confirmation confirmation(QuestAction action, long generation, UUID team, QuestAction.State current) {
         Pending state = pending.get(action);
-        if (state == null || state.fileGeneration != snapshot.fileGeneration()
-                || !state.teamId.equals(snapshot.teamId())) return Confirmation.UNCONFIRMED;
-        Object current = fingerprint(action, snapshot);
-        if (current == null) return Confirmation.UNCONFIRMED;
-        boolean reached = switch (action.type()) {
-            case SUBMIT_TASK -> ((TaskState) current).advancedFrom((TaskState) state.fingerprint);
-            case CLAIM_REWARD -> current == QuestLogSnapshot.RewardState.CLAIMED
-                    && state.fingerprint != QuestLogSnapshot.RewardState.CLAIMED;
-            case TOGGLE_TRACKING -> !current.equals(state.fingerprint);
+        if (state == null || state.fileGeneration != generation || !state.teamId.equals(team)
+                || current == null || state.fingerprint.getClass() != current.getClass()) return Confirmation.UNCONFIRMED;
+        boolean reached = switch (current) {
+            case QuestAction.Progress progress -> {
+                var before = (QuestAction.Progress) state.fingerprint;
+                yield progress.value() > before.value() || progress.completed() && !before.completed();
+            }
+            case QuestAction.Claimed claimed -> claimed.value() && !current.equals(state.fingerprint);
+            case QuestAction.Pinned pinned -> !current.equals(state.fingerprint);
         };
         return reached ? Confirmation.CONFIRMED : Confirmation.WAITING;
     }
@@ -53,25 +61,18 @@ public final class PendingQuestActions {
 
     public void clear() { pending.clear(); }
 
-    private static Object fingerprint(QuestAction action, QuestLogSnapshot snapshot) {
+    private static QuestAction.State fingerprint(QuestAction action, QuestLogSnapshot snapshot) {
         return switch (action.type()) {
             case SUBMIT_TASK -> snapshot.questDetails().values().stream().flatMap(q -> q.tasks().stream())
                     .filter(task -> task.id() == action.targetId()).findFirst()
-                    .map(task -> new TaskState(task.progress(), task.completed())).orElse(null);
+                    .map(task -> new QuestAction.Progress(task.progress(), task.completed())).orElse(null);
             case CLAIM_REWARD -> snapshot.questDetails().values().stream().flatMap(q -> q.rewards().stream())
                     .filter(reward -> reward.id() == action.targetId()).findFirst()
-                    .map(QuestLogSnapshot.RewardDetail::state).orElse(null);
-            case TOGGLE_TRACKING -> snapshot.graphQuests().stream()
-                    .filter(quest -> quest.questId() == action.targetId()).findFirst()
-                    .map(QuestLogSnapshot.GraphQuest::pinned).orElse(null);
+                    .map(reward -> new QuestAction.Claimed(reward.state() == QuestLogSnapshot.RewardState.CLAIMED)).orElse(null);
+            case TOGGLE_TRACKING -> snapshot.questHeaders().containsKey(action.targetId())
+                    ? new QuestAction.Pinned(snapshot.isPinned(action.targetId())) : null;
         };
     }
 
-    private record Pending(long deadlineNanos, long fileGeneration, UUID teamId, Object fingerprint) {}
-
-    private record TaskState(long progress, boolean completed) {
-        boolean advancedFrom(TaskState before) {
-            return progress > before.progress || (completed && !before.completed);
-        }
-    }
+    private record Pending(long deadlineNanos, long fileGeneration, UUID teamId, QuestAction.State fingerprint) {}
 }

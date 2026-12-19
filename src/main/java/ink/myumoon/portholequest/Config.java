@@ -7,6 +7,9 @@ import net.neoforged.neoforge.common.TranslatableEnum;
 
 /** Client journal settings. Live GUI state belongs to the current-world session cache. */
 public final class Config {
+    public enum FlowchartComputeTiming { WORLD, JOURNAL, CHAPTER, ON_DEMAND }
+    public static final ModConfigSpec.EnumValue<FlowchartComputeTiming> FLOWCHART_COMPUTE_TIMING;
+
     public enum BlankDetailMode { IMAGE, BOOK, EMPTY }
 
     public enum DetailHeaderLayout implements TranslatableEnum {
@@ -57,6 +60,10 @@ public final class Config {
                 .define("showChapterProgress", false);
         SHOW_CHAPTER_DETAIL_PROGRESS = builder.comment("Show completed and total quest counts in the Chapter Detail task section.")
                 .define("showChapterDetailProgress", true);
+        FLOWCHART_COMPUTE_TIMING = builder.comment(
+                "Precompute in the background after world sync (WORLD), first journal open (JOURNAL),",
+                "after browsing a chapter for 400 ms (CHAPTER), or only when requested (ON_DEMAND).")
+                .defineEnum("flowchartComputeTiming", FlowchartComputeTiming.CHAPTER);
         FLOWCHART_ENABLED = builder.comment("Allow the quest flowchart preview. Set false to hide its button and disable its shortcut.",
                         "Modpack authors can disable dependency previews to preserve discovery. This is a client setting, not a server-enforced lock.")
                 .define("flowchartEnabled", true);

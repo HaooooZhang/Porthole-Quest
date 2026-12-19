@@ -20,7 +20,7 @@ public final class ScreenStateHistoryCheck {
                                 new QuestLogSnapshot.Entry(34, 56, 12, "quest", false,
                                         false, false, false, 0, false, false)))))),
                 Map.of(12L, new QuestLogSnapshot.ChapterHeader("", "{}", false, false)),
-                Map.of(56L, new QuestLogSnapshot.QuestHeader("", "{}", true, false)));
+                Map.of(56L, new QuestLogSnapshot.QuestHeader("", true, false)));
 
         require(ListFilter.ACTIVE.project(visibleSnapshot).isEmpty()
                         && ListFilter.COMPLETED.project(visibleSnapshot).isEmpty(),
@@ -29,7 +29,7 @@ public final class ScreenStateHistoryCheck {
                 "visible quest remains valid when no list filter displays it");
         QuestLogSnapshot hiddenQuestSnapshot = new QuestLogSnapshot(1, UUID.randomUUID(), false,
                 visibleSnapshot.groups(), visibleSnapshot.chapterHeaders(),
-                Map.of(56L, new QuestLogSnapshot.QuestHeader("", "{}", false, false)));
+                Map.of(56L, new QuestLogSnapshot.QuestHeader("", false, false)));
         require(quest.retainValid(hiddenQuestSnapshot).equals(blank), "FTBQ-hidden quest is invalidated");
         var entry = visibleSnapshot.groups().getFirst().chapters().getFirst().entries().getFirst();
         var locked = ScreenViewState.linkedQuest(entry, hiddenQuestSnapshot);

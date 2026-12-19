@@ -132,7 +132,7 @@ public final class DetailHeaderView {
                     : header.started() ? StatusStamp.ACTIVE : StatusStamp.NOT_STARTED;
         } else {
             var header = snapshot.questHeaders().get(state.questId());
-            iconJson = header.iconJson();
+            iconJson = snapshot.selectedIconJson();
             if (state.kind() == ScreenViewState.Kind.LOCKED_QUEST) {
                 subtitle = Component.translatable("ui.portholequest.flowchart.details_hidden").getString();
                 status = StatusStamp.LOCKED;
@@ -214,8 +214,7 @@ public final class DetailHeaderView {
             appendClass(document, track, "list-sprite quest-track-mark", "");
             QuestAction action = new QuestAction(QuestAction.Type.TOGGLE_TRACKING, state.questId());
             boolean waiting = isPending.test(action);
-            boolean tracked = snapshot.graphQuests().stream()
-                    .anyMatch(entry -> entry.questId() == state.questId() && entry.pinned());
+            boolean tracked = snapshot.isPinned(state.questId());
             track.setAttribute("aria-disabled", Boolean.toString(waiting));
             appendActionText(document, track, PortholeKeyMappings.trackLabel(tracked, false), PortholeKeyMappings.TRACK);
             track.addEventListener("click", event -> {

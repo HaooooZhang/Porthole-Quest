@@ -34,6 +34,7 @@ import ink.myumoon.portholequest.model.ChapterGroupTabs;
 import ink.myumoon.portholequest.model.GroupSelection;
 import ink.myumoon.portholequest.client.session.GuiSessionCache.ListState;
 import ink.myumoon.portholequest.Config;
+import ink.myumoon.portholequest.client.sync.FlowchartLayouts;
 import ink.myumoon.portholequest.model.ListFilter;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import net.minecraft.client.Minecraft;
@@ -94,6 +95,18 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private final Map<Long, Boolean> expanded;
     private final Consumer<ListState> saveState;
     private final Consumer<QuestAction> actionHandler;
+    @FunctionalInterface
+    public interface PageReader {
+        QuestLogSnapshot read(QuestLogSnapshot list, long id);
+    }
+
+    private final PageReader pageReader;
+    private final PageReader graphReader;
+    private final FlowchartLayouts layouts;
+    private FlowchartLayouts.Request layoutRequest;
+    private long layoutStarted;
+    private ScreenViewState layoutSource;
+    private QuestLogSnapshot listSnapshot;
     private final Consumer<LinkReturn> resumeAfterLink;
     private Set<QuestAction> pendingActions = Set.of();
     private double listScroll;
@@ -102,6 +115,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private boolean detailDirty;
     private boolean chapterDetailDirty;
     private long bindingVersion;
+    private long listVersion;
     private GroupSelection requestedGroup;
     private GroupSelection effectiveGroup = GroupSelection.ALL;
     private List<ChapterGroupTabs.Slot> tabs = List.of();
@@ -130,6 +144,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private long flowchartLoadSequence;
     private FlowchartLoad pendingFlowchartLoad;
 
+    private QuestLogView.Window listWindow;
     private List<QuestLogView.HoverTarget> hoverTargets = List.of();
     private final ChapterClickSequence chapterClicks = new ChapterClickSequence();
     private boolean chapterClickedThisRelease;
@@ -144,8 +159,14 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private double questDetailHoverScroll = Double.NaN;
 
     public PortholeQuestScreen(QuestLogSnapshot snapshot, ListState state, Consumer<ListState> saveState,
-                               Consumer<QuestAction> actionHandler, Consumer<LinkReturn> resumeAfterLink) {
+                               Consumer<QuestAction> actionHandler, Consumer<LinkReturn> resumeAfterLink,
+                               PageReader pageReader, PageReader graphReader, FlowchartLayouts layouts) {
+
         super("screens/quest_log.html");
+        this.pageReader = pageReader;
+        this.graphReader = graphReader;
+        this.layouts = layouts;
+        this.listSnapshot = snapshot;
         this.snapshot = snapshot;
         this.detailHistory = new ScreenStateHistory(Config.MAX_DETAIL_HISTORY.get());
         this.filter = state.filter();
@@ -155,6 +176,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         this.detailScroll = state.detailScroll();
         this.descriptionExpanded = state.descriptionExpanded();
         this.detail = ScreenViewState.fromSession(state.detail()).retainValid(snapshot);
+        if (!loadPage(detail)) this.detail = ScreenViewState.BLANK;
         this.saveState = saveState;
         this.actionHandler = actionHandler;
         this.resumeAfterLink = resumeAfterLink;
@@ -245,6 +267,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (preparingGraph()) return true;
         if (flowchartDialog != null) {
             MouseEvent event = pointerEvent("wheel", mouseX, mouseY, -1);
             event.deltaY = -scrollY;
@@ -268,6 +291,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (preparingGraph()) return true;
         if (flowchartDialog != null) {
             dispatchFlowchartPointer(pointerEvent("mousedown", mouseX, mouseY, button));
             return true;
@@ -306,6 +330,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (preparingGraph()) return true;
         boolean shortcutRelease = InputConstants.Type.MOUSE.getOrCreate(button).equals(heldFlowchartInput);
         if (shortcutRelease) heldFlowchartInput = null;
         if (flowchartDialog != null) {
@@ -340,6 +365,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (preparingGraph()) return true;
         if (flowchartDialog != null) {
             flowchartDialog.mouseDragged(mouseX, mouseY, button);
             return true;
@@ -350,6 +376,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
 
     @Override
     public void mouseMoved(double mouseX, double mouseY) {
+        if (preparingGraph()) return;
         if (descriptionDialog == null && flowchartDialog == null) {
             QuestDetailView.HitResult detailHover = resolveQuestDetailHover(mouseX, mouseY);
             if (questDetail != null) questDetail.setHoveredDescriptionStyle(detailHover.style());
@@ -380,6 +407,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
             // Match vanilla container screens: dim the world without applying menu blur.
             if (isShowDefaultBackground()) renderTransparentBackground(graphics);
             Document document = getLinkedDocument();
+            if (listWindow != null && !listDirty && document != null && document == boundDocument
+                    && document.isCurrentGeneration(boundGeneration)) listWindow.sync();
             float tabScale = document == null ? 1 : document.getViewport().renderScale();
             for (var tab : tabs) if (!tab.selection().equals(effectiveGroup)) {
                 ChapterGroupTabView.draw(graphics, tab, false, frameLeft, frameTop, tabScale);
@@ -468,6 +497,10 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 } else if (flowchartDialog != null) {
                     List<Component> tooltip = flowchartDialog.tooltip();
                     if (!tooltip.isEmpty()) graphics.renderComponentTooltip(font, tooltip, mouseX, mouseY);
+                } else if (preparingGraph()) {
+                    graphics.fill(0, 0, width, height, 0x88000000);
+                    graphics.drawCenteredString(font, Component.translatable("ui.portholequest.flowchart.loading"),
+                            width / 2, height / 2 - 4, 0xffffffff);
                 } else if (hovered != null) graphics.renderTooltip(font, Component.literal(hovered.title()), mouseX, mouseY);
                 else {
                     drawQuestTooltip(graphics, mouseX, mouseY);
@@ -510,7 +543,9 @@ public final class PortholeQuestScreen extends ApricityScreen {
     public static void onDialogKeyPressed(ScreenEvent.KeyPressed.Pre event) {
         if (!(event.getScreen() instanceof PortholeQuestScreen journal)) return;
         // Reserve modal shortcuts before AUI's global keyboard handler can consume them.
-        if (journal.descriptionDialog != null) {
+        if (journal.preparingGraph()) {
+            if (event.getKeyCode() == GLFW.GLFW_KEY_ESCAPE) journal.closeFlowchart();
+        } else if (journal.descriptionDialog != null) {
             switch (event.getKeyCode()) {
                 case GLFW.GLFW_KEY_ESCAPE -> journal.closeDescription();
                 case GLFW.GLFW_KEY_PAGE_UP -> journal.descriptionDialog.page(-1);
@@ -668,6 +703,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         detailHistory.setLimit(Config.MAX_DETAIL_HISTORY.get());
         boolean flowchartEnabled = Config.FLOWCHART_ENABLED.get();
         if (!flowchartEnabled) setFlowchartDialog(null);
+        else finishLayout();
         if (flowchartEnabled != boundFlowchartEnabled) detailDirty = true;
         if (detail.kind() == ScreenViewState.Kind.CHAPTER
                 && Config.SHOW_CHAPTER_DETAIL_PROGRESS.get() != boundChapterDetailProgress) chapterDetailDirty = true;
@@ -697,11 +733,44 @@ public final class PortholeQuestScreen extends ApricityScreen {
         updateFrameTransform();
     }
 
-    public void updateSnapshot(QuestLogSnapshot updated) {
-        if (snapshot.equals(updated)) return;
+    private QuestLogSnapshot page(QuestLogSnapshot list, ScreenViewState state) {
+        return switch (state.kind()) {
+            case QUEST, LOCKED_QUEST -> pageReader.read(list, state.questId());
+            default -> list;
+        };
+    }
+
+    private boolean loadPage(ScreenViewState state) {
+        QuestLogSnapshot next = page(listSnapshot, state);
+        if (next == null) return false;
+        snapshot = next;
+        return true;
+    }
+
+    public void updateSnapshot(QuestLogSnapshot list) {
+        var retained = detail.retainValid(list);
+        QuestLogSnapshot updated = page(list, retained);
+        if (updated == null) return;
+        if (snapshot.equals(updated)) {
+            if (flowchartDialog != null && Config.FLOWCHART_ENABLED.get()) {
+                var next = refreshGraph(updated);
+                if (next != null && !next.equals(flowchartDialog.graph())) {
+                    flowchartDialog.updateGraph(next, chapterQuestIds(updated, detail.chapterId()));
+                }
+            }
+            return;
+        }
+        listSnapshot = list;
         if (flowchartDialog == null && sameExceptPinned(snapshot, updated)) {
             snapshot = updated;
-            listDirty = true;
+            Document document = getLinkedDocument();
+            if (!listDirty && listWindow != null && document != null && document == boundDocument
+                    && !document.isDisposed() && document.isCurrentGeneration(boundGeneration)) {
+                listWindow.updatePins(updated);
+                document.commitRenderState();
+            } else {
+                listDirty = true;
+            }
             refreshTrackActionState();
             return;
         }
@@ -712,11 +781,9 @@ public final class PortholeQuestScreen extends ApricityScreen {
         boolean detailStillValid = detail.equals(detail.retainValid(updated));
         // Prepare replacements before publishing them. No live FTBQ state or DOM work runs off-thread.
         long graphStarted = refreshStarted == 0 ? 0 : System.nanoTime();
-        QuestFlowchartLayout.Graph preparedGraph = flowchartDialog != null && detailStillValid
-                && Config.FLOWCHART_ENABLED.get()
-                ? QuestFlowchartLayout.refresh(flowchartDialog.graph(), updated, detail.chapterId(),
-                        detail.kind() == ScreenViewState.Kind.QUEST ? detail.questId() : null)
-                : null;
+        if (!detailStillValid) setFlowchartDialog(null);
+        QuestFlowchartLayout.Graph preparedGraph = flowchartDialog != null && Config.FLOWCHART_ENABLED.get()
+                ? refreshGraph(updated) : null;
         long graphNanos = graphStarted == 0 ? 0 : System.nanoTime() - graphStarted;
         DescriptionDialog preparedDescription = null;
         if (descriptionDialog != null && detailStillValid) {
@@ -730,7 +797,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
         }
         boolean selectedQuestChanged = (detail.kind() == ScreenViewState.Kind.QUEST
                 || detail.kind() == ScreenViewState.Kind.LOCKED_QUEST)
-                && (!java.util.Objects.equals(previous.questDetails().get(detail.questId()), updated.questDetails().get(detail.questId()))
+                && (!previous.selectedIconJson().equals(updated.selectedIconJson())
+                || !java.util.Objects.equals(previous.questDetails().get(detail.questId()), updated.questDetails().get(detail.questId()))
                 || !java.util.Objects.equals(previous.questHeaders().get(detail.questId()), updated.questHeaders().get(detail.questId()))
                 || !java.util.Objects.equals(findQuestEntry(previous, detail.questId()),
                         findQuestEntry(updated, detail.questId())));
@@ -740,14 +808,14 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 updated.chapterHeaders().get(detail.chapterId())));
         snapshot = updated;
         setDescriptionDialog(preparedDescription);
-        if (preparedGraph == null) setFlowchartDialog(null);
-        else flowchartDialog.updateGraph(preparedGraph, chapterQuestIds(updated, detail.chapterId()));
+        if (preparedGraph != null) flowchartDialog.updateGraph(preparedGraph, chapterQuestIds(updated, detail.chapterId()));
         pruneDetailHistory();
         detailDirty = !detailStillValid || selectedQuestChanged || selectedChapterChanged;
         chapterDetailDirty = detail.kind() == ScreenViewState.Kind.CHAPTER && selectedChapterChanged;
         chapterClicks.reset();
         pruneChapterState();
         requestedGroup = requestedGroup.retainValid(updated);
+        listDirty |= !previous.groups().equals(updated.groups());
         setPauseGame(updated.pauseGame());
         bindCurrentDocument();
         if (preparedGraph != null) recordFlowchartLoad("refresh", refreshStarted, graphNanos, 0);
@@ -774,8 +842,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         if (track == null) return;
         QuestAction trackAction = new QuestAction(QuestAction.Type.TOGGLE_TRACKING, detail.questId());
         boolean waiting = pendingActions.contains(trackAction);
-        boolean tracked = snapshot.graphQuests().stream()
-                .anyMatch(quest -> quest.questId() == detail.questId() && quest.pinned());
+        boolean tracked = snapshot.isPinned(detail.questId());
         track.setAttribute("aria-disabled", Boolean.toString(waiting));
         Element label = track.querySelector(".detail-action-label");
         if (label != null) label.setTextContent(PortholeKeyMappings.trackLabel(tracked, false).getString());
@@ -797,8 +864,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
                 && left.questDetails().equals(right.questDetails())
                 && left.bookTitle().equals(right.bookTitle())
                 && left.bookIconJson().equals(right.bookIconJson())
-                && sameGroupsExceptPinned(left.groups(), right.groups())
-                && sameGraphQuestsExceptPinned(left.graphQuests(), right.graphQuests());
+                && left.selectedIconJson().equals(right.selectedIconJson())
+                && sameGroupsExceptPinned(left.groups(), right.groups());
     }
 
     private static boolean sameGroupsExceptPinned(List<QuestLogSnapshot.Group> left,
@@ -835,23 +902,6 @@ public final class PortholeQuestScreen extends ApricityScreen {
         return true;
     }
 
-    private static boolean sameGraphQuestsExceptPinned(List<QuestLogSnapshot.GraphQuest> left,
-                                                       List<QuestLogSnapshot.GraphQuest> right) {
-        if (left.size() != right.size()) return false;
-        for (int index = 0; index < left.size(); index++) {
-            var a = left.get(index);
-            var b = right.get(index);
-            if (a.questId() != b.questId() || a.chapterId() != b.chapterId() || a.groupId() != b.groupId()
-                    || !a.title().equals(b.title()) || !a.iconJson().equals(b.iconJson())
-                    || a.detailsAvailable() != b.detailsAvailable() || a.started() != b.started()
-                    || a.completed() != b.completed() || a.canStart() != b.canStart()
-                    || a.progressPercent() != b.progressPercent() || a.unclaimedRewards() != b.unclaimedRewards()
-                    || a.stableOrder() != b.stableOrder() || !a.dependencyQuestIds().equals(b.dependencyQuestIds())
-                    || !a.dependantQuestIds().equals(b.dependantQuestIds()) || a.state() != b.state()) return false;
-        }
-        return true;
-    }
-
     private Config.DetailHeaderLayout detailHeaderLayout() {
         return switch (detail.kind()) {
             case QUEST, LOCKED_QUEST -> Config.QUEST_DETAIL_HEADER_LAYOUT.get();
@@ -878,7 +928,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
             if (descriptionDialog != null) descriptionDialog.refreshResources();
             if (flowchartDialog != null) flowchartDialog.refreshResources();
         }
-        long version = ++bindingVersion;
+        bindingVersion++;
         ScreenViewState previousDetail = detail;
         pruneDetailHistory();
         ScreenViewState retained = detail.retainValid(snapshot);
@@ -893,9 +943,17 @@ public final class PortholeQuestScreen extends ApricityScreen {
         refreshTabs();
         var listGroups = ChapterGroupTabs.select(visibleGroups, effectiveGroup);
         String groupTitle = effectiveGroup.all() ? allGroupTitle() : listGroups.getFirst().title();
-        hoverTargets = QuestLogView.render(document, listGroups, snapshot, groupTitle, filter, expanded, defaultExpanded,
-                () -> getLinkedDocument() == document && document.isCurrentGeneration(generation) && bindingVersion == version,
-                this::changeFilter, this::clickChapter, this::openQuest, detail);
+        boolean rebuildList = listWindow == null || listDirty || documentChanged || fontMetricsChanged;
+        if (rebuildList) {
+            long version = ++listVersion;
+            listWindow = QuestLogView.render(document, listScroll, listGroups, snapshot, groupTitle, filter,
+                    expanded, defaultExpanded, () -> getLinkedDocument() == document
+                            && document.isCurrentGeneration(generation) && listVersion == version,
+                    this::changeFilter, this::clickChapter, this::openQuest, detail);
+            hoverTargets = listWindow.targets();
+        } else {
+            listWindow.updateSelection(detail);
+        }
         if (rebindDetail) {
             boundFlowchartEnabled = Config.FLOWCHART_ENABLED.get();
             boundDetailHeaderLayout = detailHeaderLayout();
@@ -922,7 +980,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
                     this::openQuest);
         }
         document.commitRenderState();
-        listScroll = restoreScrollTop(document, "#list-entries", listScroll);
+        if (rebuildList) listScroll = restoreScrollTop(document, "#list-entries", listScroll);
         detailScroll = restoreScrollTop(document, "#detail-content", detailScroll);
         document.commitRenderState();
         listDirty = false;
@@ -962,12 +1020,12 @@ public final class PortholeQuestScreen extends ApricityScreen {
         Document document = getLinkedDocument();
         if (document == null || document.isDisposed()) return;
         double scale = document.getViewport().renderScale();
-        boolean projectionChanged = projectedSnapshot != snapshot || projectedFilter != filter
+        boolean projectionChanged = projectedSnapshot != listSnapshot || projectedFilter != filter
                 || projectedWidth != width || projectedHeight != height
                 || Double.compare(projectedScale, scale) != 0;
         if (projectionChanged) {
             visibleGroups = filter.project(snapshot);
-            projectedSnapshot = snapshot;
+            projectedSnapshot = listSnapshot;
             projectedFilter = filter;
             projectedWidth = width;
             projectedHeight = height;
@@ -1049,22 +1107,76 @@ public final class PortholeQuestScreen extends ApricityScreen {
         selectDetail(ScreenViewState.quest(entry));
     }
 
+    public long browsingChapter() {
+        return detail.kind() == ScreenViewState.Kind.BLANK ? 0 : detail.chapterId();
+    }
+
+    private boolean preparingGraph() {
+        return layoutRequest != null && flowchartDialog == null;
+    }
+
     private void openFlowchart() {
-        if (!canOpenFlowchart()) return;
-        long started = System.nanoTime();
-        QuestFlowchartLayout.Graph graph;
-        if (detail.kind() == ScreenViewState.Kind.CHAPTER) {
-            graph = QuestFlowchartLayout.forChapter(snapshot, detail.chapterId());
-        } else if (detail.kind() == ScreenViewState.Kind.QUEST) {
-            graph = QuestFlowchartLayout.forQuest(snapshot, detail.chapterId(), detail.questId());
-        } else return;
-        long graphNanos = System.nanoTime() - started;
-        setFlowchartDialog(new QuestFlowchartDialog(graph, chapterQuestIds(snapshot, detail.chapterId())));
+        if (!canOpenFlowchart() || layoutRequest != null) return;
         JournalSounds.click();
+        clearJournalFocus();
+        beginLayout(snapshot);
+    }
+
+    private void beginLayout(QuestLogSnapshot source) {
+        layoutStarted = System.nanoTime();
+        layoutSource = detail;
+        layoutRequest = layouts.request(source, detail.chapterId());
+        if (layoutRequest == null) return;
+        if (source == snapshot) finishLayout();
+    }
+
+    private QuestFlowchartLayout.Graph refreshGraph(QuestLogSnapshot source) {
+        if (!layouts.current(source, layoutRequest)) {
+            setFlowchartDialog(null);
+            beginLayout(source);
+            return null;
+        }
+        var input = graphReader.read(source, detail.chapterId());
+        if (input == null) {
+            setFlowchartDialog(null);
+            return null;
+        }
+        return project(input);
+    }
+
+    private QuestFlowchartLayout.Graph project(QuestLogSnapshot input) {
+        return layoutRequest.result().getNow(null).project(input, detail.chapterId(),
+                detail.kind() == ScreenViewState.Kind.QUEST ? detail.questId() : null);
+    }
+
+    private void finishLayout() {
+        if (!preparingGraph() || !layoutRequest.result().isDone()) return;
+        if (!detail.equals(layoutSource) || Minecraft.getInstance().screen != this
+                || !Config.FLOWCHART_ENABLED.get() || layoutRequest.result().isCancelled()) {
+            setFlowchartDialog(null);
+            return;
+        }
+        if (layoutRequest.result().isCompletedExceptionally()) {
+            setFlowchartDialog(null);
+            Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("ui.portholequest.flowchart.failed"), false);
+            return;
+        }
+        if (!layouts.current(snapshot, layoutRequest)) {
+            setFlowchartDialog(null);
+            return;
+        }
+        var input = graphReader.read(snapshot, detail.chapterId());
+        if (input == null) {
+            setFlowchartDialog(null);
+            return;
+        }
+        var graph = project(input);
+        long elapsed = System.nanoTime() - layoutStarted;
+        setFlowchartDialog(new QuestFlowchartDialog(graph, chapterQuestIds(snapshot, detail.chapterId())));
         long replayStarted = System.nanoTime();
-        QuestFlowchartDebug.capture(snapshot, detail.chapterId(), graph);
+        QuestFlowchartDebug.capture(input, detail.chapterId(), graph);
         recordFlowchartLoad("open-" + detail.kind().name().toLowerCase(java.util.Locale.ROOT),
-                started, graphNanos, System.nanoTime() - replayStarted);
+                layoutStarted, elapsed, System.nanoTime() - replayStarted);
     }
 
     private void closeFlowchart() {
@@ -1079,6 +1191,10 @@ public final class PortholeQuestScreen extends ApricityScreen {
     }
 
     private void setFlowchartDialog(QuestFlowchartDialog next) {
+        if (next == null) {
+            layoutRequest = null;
+            layoutSource = null;
+        }
         if (flowchartDialog == next) return;
         if (flowchartDialog != null) flowchartDialog.close();
         flowchartDialog = next;
@@ -1256,7 +1372,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
     private void selectDetail(ScreenViewState requested, DescriptionDialog.State descriptionReturn) {
         ScreenViewState next = requested.retainValid(snapshot);
         // Native FTBQ blocks clicks on quests whose details are hidden until startable.
-        if (!requested.equals(next) || next.equals(detail)) return;
+        if (!requested.equals(next) || next.equals(detail) || !loadPage(next)) return;
         captureListScroll();
         captureDetailScroll();
         detailHistory.push(detail, detailScroll, descriptionExpanded, descriptionReturn);
@@ -1267,7 +1383,6 @@ public final class PortholeQuestScreen extends ApricityScreen {
         descriptionExpanded = false;
         detailDirty = true;
         detailOpenedAt = Util.getMillis();
-        listDirty = true;
     }
 
     private void pruneDetailHistory() {
@@ -1298,6 +1413,11 @@ public final class PortholeQuestScreen extends ApricityScreen {
         setFlowchartDialog(null);
         ScreenStateHistory.Frame previous = detailHistory.popValid(this::canRestoreDetail);
         ScreenViewState next = previous == null ? ScreenViewState.BLANK : previous.state().retainValid(snapshot);
+        if (!loadPage(next)) {
+            previous = null;
+            next = ScreenViewState.BLANK;
+            snapshot = listSnapshot;
+        }
         double nextScroll = previous == null ? 0 : previous.detailScroll();
         boolean nextDescriptionExpanded = previous != null && previous.descriptionExpanded();
         if (previous != null) restoreDescription(previous.descriptionReturn().orElse(null), next);
@@ -1308,7 +1428,6 @@ public final class PortholeQuestScreen extends ApricityScreen {
         descriptionExpanded = nextDescriptionExpanded;
         detailDirty = true;
         detailOpenedAt = Util.getMillis();
-        listDirty = true;
     }
 
     private void restoreDescription(DescriptionDialog.State state, ScreenViewState source) {
@@ -1448,6 +1567,8 @@ public final class PortholeQuestScreen extends ApricityScreen {
         pressedTab = null;
         pressedFrameBack = false;
         tabs = List.of();
+        listVersion++;
+        listWindow = null;
         hoverTargets = List.of();
         detailHeader = null;
         questDetail = null;

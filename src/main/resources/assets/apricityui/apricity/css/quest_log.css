@@ -75,7 +75,7 @@ body {
 .filter-stamp { position: absolute; top: 0; height: 16px; pointer-events: none; }
 .filter-stamp .strip-fragment { height: 16px; }
 .list-dots { background-image: repeating-linear-gradient(90deg, #c4b28d 0px, #c4b28d 1px, transparent 1px, transparent 2px); }
-.chapter-block { width: 110px; margin-bottom: 5px; }
+.list-gap { width: 110px; }
 .chapter-row, .quest-row { position: relative; width: 110px; cursor: pointer; }
 .chapter-row { height: 13px; }
 .quest-row { height: 11px; }

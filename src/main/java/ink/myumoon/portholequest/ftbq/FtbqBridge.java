@@ -16,6 +16,8 @@ import dev.ftb.mods.ftblibrary.util.client.ClientTextComponentUtils;
 import ink.myumoon.portholequest.PortholeQuest;
 import ink.myumoon.portholequest.model.QuestLogReadResult;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
+import ink.myumoon.portholequest.model.QuestFlowchartLayout.Shape;
+import ink.myumoon.portholequest.model.QuestFlowchartLayout.Vertex;
 import ink.myumoon.portholequest.model.ChapterEntryOrder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -25,7 +27,9 @@ import net.minecraft.network.chat.contents.PlainTextContents;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Map;
+import ink.myumoon.portholequest.client.sync.QuestAction;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,7 +45,8 @@ public final class FtbqBridge {
     }
 
     public boolean hasCurrentContext(QuestLogSnapshot snapshot) {
-        if (!ClientQuestFile.exists() || ClientQuestFile.INSTANCE != observedFile
+        if (!Minecraft.getInstance().isSameThread() || Minecraft.getInstance().player == null
+                || !ClientQuestFile.exists() || ClientQuestFile.INSTANCE != observedFile
                 || snapshot.fileGeneration() != fileGeneration) return false;
         TeamData data = registeredTeam(observedFile);
         return data != null && !data.isLocked() && snapshot.teamId().equals(data.getTeamId());
@@ -52,6 +57,88 @@ public final class FtbqBridge {
         // The temporary team created by onReplaced has yet to be registered by syncTeamData.
         return data != null && data.getFile() == file && file.getNullableTeamData(data.getTeamId()) == data
                 ? data : null;
+    }
+
+    public record LayoutSession(long generation, UUID team, UUID player) {}
+
+    public LayoutSession layoutSession() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || mc.getConnection() == null || !ClientQuestFile.exists()) return null;
+        if (observedFile != ClientQuestFile.INSTANCE) {
+            observedFile = ClientQuestFile.INSTANCE;
+            fileGeneration++;
+        }
+        UUID team = currentTeam();
+        return team == null ? null : new LayoutSession(fileGeneration, team, mc.player.getUUID());
+    }
+
+    public List<Long> layoutChapters() {
+        var ids = new ArrayList<Long>();
+        for (var group : observedFile.getChapterGroups()) if (group.isValid()) {
+            for (var chapter : group.getChapters()) if (chapter.isValid()) ids.add(chapter.id);
+        }
+        return ids;
+    }
+
+    /** Read structural IDs only, before applying player-specific visibility. */
+    public Shape layoutShape(long chapterId) {
+        Chapter chapter = observedFile.getChapter(chapterId);
+        if (chapter == null || !chapter.isValid()) return new Shape(chapterId, List.of());
+        var definitions = new ArrayList<ChapterEntryOrder.Definition>();
+        for (Quest quest : chapter.getQuests()) if (quest.isValid()) definitions.add(definition(quest.id, quest));
+        for (var link : chapter.getQuestLinks()) if (link.isValid()) {
+            link.getQuest().filter(Quest::isValid).ifPresent(q -> definitions.add(definition(link.id, q)));
+        }
+        var ids = new java.util.LinkedHashSet<Long>();
+        for (var def : ChapterEntryOrder.sort(definitions)) ids.add(def.questId());
+        var members = java.util.Set.copyOf(ids);
+        for (long id : List.copyOf(ids)) {
+            Quest q = observedFile.getQuest(id);
+            if (q == null) continue;
+            q.streamDependencies().filter(Quest.class::isInstance).forEach(dep -> ids.add(dep.id));
+            q.getDependants().stream().filter(Quest.class::isInstance).map(dep -> dep.id).sorted().forEach(ids::add);
+        }
+        var vertices = new ArrayList<Vertex>();
+        for (long id : ids) {
+            Quest q = observedFile.getQuest(id);
+            if (q == null || !q.isValid()) continue;
+            vertices.add(new Vertex(id, members.contains(id),
+                    q.streamDependencies().filter(Quest.class::isInstance).map(dep -> dep.id).filter(ids::contains).toList(),
+                    q.getDependants().stream().filter(Quest.class::isInstance).map(dep -> dep.id)
+                            .filter(ids::contains).sorted().toList()));
+        }
+        return new Shape(chapterId, vertices);
+    }
+
+    public UUID currentTeam() {
+        if (!ClientQuestFile.exists() || observedFile != ClientQuestFile.INSTANCE) return null;
+        TeamData data = registeredTeam(observedFile);
+        return data == null || data.isLocked() ? null : data.getTeamId();
+    }
+
+    public QuestAction.State readAction(QuestAction action) {
+        if (currentTeam() == null || Minecraft.getInstance().player == null) return null;
+        TeamData data = registeredTeam(observedFile);
+        long id = action.targetId();
+        return switch (action.type()) {
+            case SUBMIT_TASK -> {
+                Task task = observedFile.getTask(id);
+                yield task == null || !task.isValid() ? null
+                        : new QuestAction.Progress(data.getProgress(task), data.isCompleted(task));
+            }
+            case CLAIM_REWARD -> {
+                Reward reward = observedFile.getReward(id);
+                yield reward == null || !reward.isValid() || data.isRewardBlocked(reward)
+                        || reward.getAutoClaimType() == RewardAutoClaim.INVISIBLE ? null
+                        : new QuestAction.Claimed(data.getClaimType(Minecraft.getInstance().player.getUUID(), reward)
+                                == RewardClaimType.CLAIMED);
+            }
+            case TOGGLE_TRACKING -> {
+                Quest quest = observedFile.getQuest(id);
+                yield quest == null || !quest.isValid() || !quest.isVisible(data) ? null
+                        : new QuestAction.Pinned(ClientQuestFile.isQuestPinned(id));
+            }
+        };
     }
 
     public QuestLogReadResult capture() {
@@ -80,8 +167,6 @@ public final class FtbqBridge {
         var groups = new ArrayList<QuestLogSnapshot.Group>();
         var chapterHeaders = new HashMap<Long, QuestLogSnapshot.ChapterHeader>();
         var questHeaders = new HashMap<Long, QuestLogSnapshot.QuestHeader>();
-        var questDetails = new HashMap<Long, QuestLogSnapshot.QuestDetail>();
-        var graphQuests = new LinkedHashMap<Long, QuestLogSnapshot.GraphQuest>();
         int groupIndex = 0;
         for (var group : file.getChapterGroups()) {
             int fileOrder = groupIndex++;
@@ -128,15 +213,9 @@ public final class FtbqBridge {
                         boolean detailsAvailable = !quest.hideDetailsUntilStartable() || data.canStartTasks(quest);
                         questHeaders.put(quest.id, new QuestLogSnapshot.QuestHeader(
                                 quest.getSubtitle().getString(),
-                                quest.getIcon().getJson().toString(), detailsAvailable,
+                                detailsAvailable,
                                 QuestLogSnapshot.hasIntermediateProgress(entry.started(), entry.completed(),
                                         entry.progressPercent(), nonBinary)));
-                    graphQuests.putIfAbsent(quest.id, graphQuest(quest, chapter.id, group.id, entry,
-                            detailsAvailable, data, graphQuests.size()));
-                        // Do not copy hidden descriptions, Tasks or Rewards into the
-                        // detached UI snapshot when FTBQ denies opening the details.
-                        if (detailsAvailable) questDetails.put(quest.id,
-                                detail(quest, data, playerId));
                     }
                 }
             }
@@ -148,8 +227,53 @@ public final class FtbqBridge {
             }
         }
         return QuestLogReadResult.ready(new QuestLogSnapshot(fileGeneration, data.getTeamId(), file.isPauseGame(), groups,
-                chapterHeaders, questHeaders, questDetails, file.getTitle().getString(), file.getIcon().getJson().toString(),
-                List.copyOf(graphQuests.values())));
+                chapterHeaders, questHeaders, Map.of(), file.getTitle().getString(), file.getIcon().getJson().toString()));
+    }
+
+    /** Populate only the selected page, keeping the immutable list projection shared. */
+    public QuestLogSnapshot readPage(QuestLogSnapshot list, long questId) {
+        if (!hasCurrentContext(list)) return null;
+        var header = list.questHeaders().get(questId);
+        if (header == null) return list;
+        Quest quest = observedFile.getQuest(questId);
+        TeamData data = registeredTeam(observedFile);
+        if (quest == null || !quest.isValid() || !quest.isVisible(data)) return null;
+        boolean permitted = !quest.hideDetailsUntilStartable() || data.canStartTasks(quest);
+        if (permitted != header.detailsAvailable()) return null;
+        return new QuestLogSnapshot(list.fileGeneration(), list.teamId(), list.pauseGame(), list.groups(),
+                list.chapterHeaders(), list.questHeaders(), permitted ? Map.of(questId,
+                        detail(quest, data, Minecraft.getInstance().player.getUUID())) : Map.of(),
+                list.bookTitle(), list.bookIconJson(), List.of(), quest.getIcon().getJson().toString());
+    }
+
+    /** Match the layout's one-hop selection, preserving global order and QuestLink deduplication. */
+    public QuestLogSnapshot readGraph(QuestLogSnapshot list, long chapterId) {
+        if (!hasCurrentContext(list)) return null;
+        var selected = new HashSet<Long>();
+        for (var group : list.groups()) for (var chapter : group.chapters()) {
+            if (chapter.id() != chapterId) continue;
+            for (var entry : chapter.entries()) {
+                Quest quest = observedFile.getQuest(entry.questId());
+                if (quest == null) continue;
+                selected.add(quest.id);
+                quest.streamDependencies().filter(Quest.class::isInstance).forEach(q -> selected.add(q.id));
+                quest.getDependants().stream().filter(Quest.class::isInstance).forEach(q -> selected.add(q.id));
+            }
+        }
+        var data = registeredTeam(observedFile);
+        var nodes = new ArrayList<QuestLogSnapshot.GraphQuest>();
+        var seen = new HashSet<Long>();
+        for (var group : list.groups()) for (var chapter : group.chapters()) {
+            for (var entry : chapter.entries()) {
+                if (!seen.add(entry.questId()) || !selected.contains(entry.questId())) continue;
+                Quest quest = observedFile.getQuest(entry.questId());
+                if (quest == null || !quest.isValid() || !quest.isVisible(data)) continue;
+                nodes.add(graphQuest(quest, chapter.id(), group.id(), entry,
+                        !quest.hideDetailsUntilStartable() || data.canStartTasks(quest), data, seen.size() - 1));
+            }
+        }
+        return new QuestLogSnapshot(list.fileGeneration(), list.teamId(), list.pauseGame(), list.groups(),
+                list.chapterHeaders(), list.questHeaders(), list.questDetails(), list.bookTitle(), list.bookIconJson(), nodes);
     }
 
     private static QuestLogSnapshot.QuestDetail detail(Quest quest, TeamData data, UUID playerId) {

@@ -7,6 +7,7 @@ import com.sighs.apricityui.event.MouseEvent;
 import ink.myumoon.portholequest.Config;
 import ink.myumoon.portholequest.PortholeQuest;
 import ink.myumoon.portholequest.model.ListFilter;
+import ink.myumoon.portholequest.model.ListWindow;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import ink.myumoon.portholequest.client.screen.ScreenViewState;
 import net.minecraft.client.Minecraft;
@@ -51,12 +52,12 @@ public final class QuestLogView {
 
     private QuestLogView() {}
 
-    public static List<HoverTarget> render(Document document, List<QuestLogSnapshot.Group> groups,
+    public static Window render(Document document, double scroll, List<QuestLogSnapshot.Group> groups,
                               QuestLogSnapshot snapshot, String groupTitle, ListFilter filter,
                               Map<Long, Boolean> expanded, boolean defaultExpanded,
                               BooleanSupplier currentBinding, Consumer<ListFilter> changeFilter,
                               LongConsumer clickChapter, Consumer<QuestLogSnapshot.Entry> openQuest, ScreenViewState detail) {
-        var hoverTargets = new ArrayList<HoverTarget>();
+        var rows = new ArrayList<Row>();
         Font font = Minecraft.getInstance().font;
         Element list = require(document, "#list-entries");
         Element switches = require(document, "#list-switches");
@@ -88,71 +89,198 @@ public final class QuestLogView {
         if (groups.isEmpty()) {
             Element empty = append(document, list, "empty-row", "", 0);
             append(document, empty, "empty-row-label", Component.translatable("ui.portholequest.list_no_quests").getString(), 0);
-            return List.of();
+            return new Window(document, list, rows, scroll, detail);
         }
         Map<Long, String> chapterCounts = Config.SHOW_CHAPTER_PROGRESS.get() ? chapterCounts(snapshot) : Map.of();
         for (var group : groups) {
             for (var chapter : group.chapters()) {
                 boolean open = expanded.getOrDefault(chapter.id(), defaultExpanded);
-                Element block = append(document, list, "chapter-block", "", chapter.id());
-                Element chapterRow = append(document, block, "chapter-row", "", chapter.id());
-                chapterRow.setAttribute("data-chapter-id", Long.toUnsignedString(chapter.id(), 16));
-                chapterRow.setAttribute("aria-expanded", Boolean.toString(open));
-                append(document, chapterRow, "list-sprite " + (open ? "chapter-open" : "chapter-closed"), "", 0);
                 String count = chapterCounts.get(chapter.id());
                 int countWidth = count == null ? 0 : font.width(count);
                 int countLeft = COUNT_RIGHT - countWidth;
                 int chapterTitleWidth = countLeft - CHAPTER_TITLE_LEFT - (count == null ? 0 : 3);
                 var chapterTitle = wrapTitle(font, chapter.title(), chapterTitleWidth, CHAPTER_TITLE_MAX_LINES);
-                height(chapterRow, chapterTitle.height() + 2);
-                boolean selectedChapter = detail.kind() == ScreenViewState.Kind.CHAPTER && detail.chapterId() == chapter.id();
-                Element title = appendTitle(document, chapterRow, "left-chapter-title", font, chapterTitle, selectedChapter, false);
-                int leaderLine = count == null ? chapterTitle.lines().size() - 1 : 0;
-                int leaderLeft = CHAPTER_TITLE_LEFT + font.width(chapterTitle.lines().get(leaderLine)) + 3;
-                int leaderWidth = countLeft - leaderLeft - (count == null ? 0 : 3);
-                if (leaderWidth > 0) {
-                    Element leader = append(document, chapterRow, "chapter-leader list-dots", "", 0);
-                    leader.setInlineStyleProperty("left", leaderLeft + "px");
-                    int leaderTop = count == null ? CHAPTER_CENTERED_LEADER_TOP : CHAPTER_LEADER_TOP;
-                    leader.setInlineStyleProperty("top", (leaderTop + leaderLine * TITLE_LINE_HEIGHT) + "px");
-                    width(leader, leaderWidth);
-                }
-                if (count != null) {
-                    width(append(document, chapterRow, "chapter-count", count, 0), countWidth);
-                }
-                if (chapterTitle.clipped()) hoverTargets.add(new HoverTarget(null, chapter.title(), title));
-                chapterRow.addEventListener("click", event -> {
-                    if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) clickChapter.accept(chapter.id());
-                });
+                boolean hasEntries = open && !chapter.entries().isEmpty();
+                rows.add(new Row(chapterTitle.height() + 2, !hasEntries, chapter.id(), null, (block, hoverTargets, selectedChapter, pinned) -> {
+                    Element chapterRow = append(document, block, "chapter-row", "", chapter.id());
+                    chapterRow.setAttribute("data-chapter-id", Long.toUnsignedString(chapter.id(), 16));
+                    chapterRow.setAttribute("aria-expanded", Boolean.toString(open));
+                    append(document, chapterRow, "list-sprite " + (open ? "chapter-open" : "chapter-closed"), "", 0);
+                    height(chapterRow, chapterTitle.height() + 2);
+                    Element title = appendTitle(document, chapterRow, "left-chapter-title", font, chapterTitle, selectedChapter, false);
+                    int leaderLine = count == null ? chapterTitle.lines().size() - 1 : 0;
+                    int leaderLeft = CHAPTER_TITLE_LEFT + font.width(chapterTitle.lines().get(leaderLine)) + 3;
+                    int leaderWidth = countLeft - leaderLeft - (count == null ? 0 : 3);
+                    if (leaderWidth > 0) {
+                        Element leader = append(document, chapterRow, "chapter-leader list-dots", "", 0);
+                        leader.setInlineStyleProperty("left", leaderLeft + "px");
+                        int leaderTop = count == null ? CHAPTER_CENTERED_LEADER_TOP : CHAPTER_LEADER_TOP;
+                        leader.setInlineStyleProperty("top", (leaderTop + leaderLine * TITLE_LINE_HEIGHT) + "px");
+                        width(leader, leaderWidth);
+                    }
+                    if (count != null) {
+                        width(append(document, chapterRow, "chapter-count", count, 0), countWidth);
+                    }
+                    if (chapterTitle.clipped()) hoverTargets.add(new HoverTarget(null, chapter.title(), title));
+                    chapterRow.addEventListener("click", event -> {
+                        if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) clickChapter.accept(chapter.id());
+                    });
+                }));
                 if (!open) continue;
                 for (int index = 0; index < chapter.entries().size(); index++) {
                     var entry = chapter.entries().get(index);
-                    Element row = append(document, block, "quest-row", "", entry.entryId());
-                    row.setAttribute("data-quest-id", Long.toUnsignedString(entry.questId(), 16));
-                    row.setAttribute("data-chapter-id", Long.toUnsignedString(entry.chapterId(), 16));
-                    String state = statusClass(entry.state());
-                    row.setAttribute("data-state", state);
                     var questTitle = wrapTitle(font, entry.title(), QUEST_TITLE_WIDTH, QUEST_TITLE_MAX_LINES);
                     int rowHeight = questTitle.height();
-                    height(row, rowHeight);
                     boolean last = index + 1 == chapter.entries().size();
-                    append(document, row, "list-sprite " + (last ? "quest-branch-end" : "quest-branch"), "", 0);
-                    if (!last && rowHeight > TITLE_LINE_HEIGHT) {
-                        height(append(document, row, "quest-branch-stem", "", 0), rowHeight - TITLE_LINE_HEIGHT);
-                    }
-                    append(document, row, "list-sprite quest-status status-" + state, "", 0);
-                    boolean selected = detail.marks(entry);
-                    Element questLabel = appendTitle(document, row, "left-quest-title", font, questTitle,
-                            entry.pinned() || selected, entry.pinned() && !selected);
-                    hoverTargets.add(new HoverTarget(entry, entry.title(), questLabel));
-                    if (selected) append(document, row, "list-sprite current-entry", "", 0);
-                    row.addEventListener("click", event -> {
-                        if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) openQuest.accept(entry);
-                    });
+                    rows.add(new Row(rowHeight, last, chapter.id(), entry, (block, hoverTargets, selected, pinned) -> {
+                        Element row = append(document, block, "quest-row", "", entry.entryId());
+                        row.setAttribute("data-quest-id", Long.toUnsignedString(entry.questId(), 16));
+                        row.setAttribute("data-chapter-id", Long.toUnsignedString(entry.chapterId(), 16));
+                        String state = statusClass(entry.state());
+                        row.setAttribute("data-state", state);
+                        height(row, rowHeight);
+                        append(document, row, "list-sprite " + (last ? "quest-branch-end" : "quest-branch"), "", 0);
+                        if (!last && rowHeight > TITLE_LINE_HEIGHT) {
+                            height(append(document, row, "quest-branch-stem", "", 0), rowHeight - TITLE_LINE_HEIGHT);
+                        }
+                        append(document, row, "list-sprite quest-status status-" + state, "", 0);
+                        Element questLabel = appendTitle(document, row, "left-quest-title", font, questTitle,
+                                pinned || selected, pinned && !selected);
+                        hoverTargets.add(new HoverTarget(entry, entry.title(), questLabel));
+                        if (selected) append(document, row, "list-sprite current-entry", "", 0);
+                        row.addEventListener("click", event -> {
+                            if (currentBinding.getAsBoolean() && event instanceof MouseEvent mouse && mouse.button == 0) openQuest.accept(entry);
+                        });
+                    }));
                 }
             }
         }
-        return List.copyOf(hoverTargets);
+        return new Window(document, list, rows, scroll, detail);
+    }
+
+    @FunctionalInterface
+    private interface Binder {
+        void bind(Element parent, List<HoverTarget> targets, boolean selected, boolean pinned);
+    }
+
+    private record Row(int height, boolean chapterEnd, long chapterId,
+                       QuestLogSnapshot.Entry entry, Binder binder) {
+        boolean selected(ScreenViewState detail) {
+            return entry == null ? detail.kind() == ScreenViewState.Kind.CHAPTER && detail.chapterId() == chapterId
+                    : detail.marks(entry);
+        }
+
+        int extent() { return height + (chapterEnd ? 5 : 0); }
+    }
+
+    /** Keep the scroll host alive so AUI retains wheel animation and drag ownership. */
+    public static final class Window {
+        private final Document document;
+        private final Element list;
+        private final List<Row> rows;
+        private final ListWindow range;
+        private ScreenViewState detail;
+        // A pin-only refresh preserves ordering, visibility and every other entry field.
+        private java.util.Set<Long> pinnedIds;
+        private record Mounted(Element host, HoverTarget target, boolean selected, boolean pinned) {}
+
+        private final Map<Integer, Mounted> mounted = new HashMap<>();
+        private Element above, below;
+        private final List<HoverTarget> targets = new ArrayList<>();
+
+        private Window(Document document, Element list, List<Row> rows, double top, ScreenViewState detail) {
+            this.detail = detail;
+            this.document = document;
+            this.list = list;
+            this.rows = rows;
+            range = new ListWindow(rows.stream().mapToInt(Row::extent).toArray());
+            // The host has no measured height before the first commit (#list-entries).
+            if (range.move(top, 151)) mount();
+        }
+
+        public List<HoverTarget> targets() { return targets; }
+
+        public void updateSelection(ScreenViewState next) {
+            if (detail.equals(next)) return;
+            detail = next;
+            refreshMarkers();
+        }
+
+        public void updatePins(QuestLogSnapshot snapshot) {
+            pinnedIds = new java.util.HashSet<>();
+            for (var group : snapshot.groups()) for (var chapter : group.chapters()) {
+                for (var entry : chapter.entries()) if (entry.pinned()) pinnedIds.add(entry.questId());
+            }
+            refreshMarkers();
+        }
+
+        private boolean pinned(Row row) {
+            var entry = row.entry();
+            return entry != null && (pinnedIds == null ? entry.pinned() : pinnedIds.contains(entry.questId()));
+        }
+
+        private Mounted bind(Row row, Element host) {
+            boolean selected = row.selected(detail);
+            boolean pinned = pinned(row);
+            var bound = new ArrayList<HoverTarget>(1);
+            row.binder().bind(host, bound, selected, pinned);
+            return new Mounted(host, bound.isEmpty() ? null : bound.getFirst(), selected, pinned);
+        }
+
+        private void refreshMarkers() {
+            mounted.replaceAll((index, current) -> {
+                Row row = rows.get(index);
+                if (row.selected(detail) == current.selected() && pinned(row) == current.pinned()) return current;
+                current.host().replaceChildren();
+                return bind(row, current.host());
+            });
+            refreshTargets();
+        }
+
+        public void sync() {
+            double height = list.getClientHeight();
+            if (height > 0 && range.move(list.getScrollTop(), height)) {
+                mount();
+                document.commitRenderState();
+            }
+        }
+
+        private void mount() {
+            if (above == null) {
+                above = append(document, list, "list-gap", "", 0);
+                below = append(document, list, "list-gap", "", 0);
+            }
+            height(above, range.above());
+            height(below, range.below());
+            mounted.entrySet().removeIf(item -> {
+                if (item.getKey() >= range.first() && item.getKey() < range.end()) return false;
+                list.removeChild(item.getValue().host());
+                return true;
+            });
+
+            // Insert only newly visible rows, keeping the overlap and its listeners in place.
+            Element next = below;
+            for (int i = range.end() - 1; i >= range.first(); i--) {
+                Mounted existing = mounted.get(i);
+                if (existing == null) {
+                    Row row = rows.get(i);
+                    Element host = list.insertBefore(document.createElement("div"), next);
+                    height(host, row.extent());
+                    existing = bind(row, host);
+                    mounted.put(i, existing);
+                }
+                next = existing.host();
+            }
+            refreshTargets();
+        }
+
+        private void refreshTargets() {
+            targets.clear();
+            for (int i = range.first(); i < range.end(); i++) {
+                HoverTarget target = mounted.get(i).target();
+                if (target != null) targets.add(target);
+            }
+        }
     }
 
     static String statusClass(QuestLogSnapshot.QuestState state) {

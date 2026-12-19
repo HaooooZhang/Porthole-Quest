@@ -48,6 +48,13 @@ public final class PendingQuestActionsCheck {
                 "a blocked reward is not a claimed reward");
         require(pending.confirmation(claim, snapshot(1, team, 3, false, RewardState.CLAIMED)) == CONFIRMED,
                 "only claimed status confirms the claim");
+        var pin = new QuestAction(QuestAction.Type.TOGGLE_TRACKING, 21);
+        require(pending.begin(pin, 1, team, new QuestAction.Pinned(false), 400), "pin without graph");
+        require(pending.confirmation(pin, 1, team, new QuestAction.Pinned(false)) == WAITING, "unchanged pin");
+        require(pending.confirmation(pin, 1, team, new QuestAction.Pinned(true)) == CONFIRMED, "pin confirmed");
+        require(pending.confirmation(pin, 1, team, null) == UNCONFIRMED, "missing pin target");
+        require(pending.confirmation(first, 1, team, new QuestAction.Progress(5, false)) == CONFIRMED,
+                "progress after closing detail");
         System.out.println("Pending quest action checks PASS: context, missing targets, progress, claims, deadlines, retries");
     }
 

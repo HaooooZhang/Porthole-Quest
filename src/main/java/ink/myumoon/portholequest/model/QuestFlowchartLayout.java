@@ -124,6 +124,78 @@ public final class QuestFlowchartLayout {
         return new Selection(available, selected, orderedIds, edges);
     }
 
+    /** Only structural IDs cross the worker boundary. Members precede one-hop neighbours. */
+    public record Shape(long chapter, List<Vertex> vertices) {
+        public Shape { vertices = List.copyOf(vertices); }
+    }
+
+    public record Vertex(long id, boolean member, List<Long> parents, List<Long> children) {
+        public Vertex {
+            parents = List.copyOf(parents);
+            children = List.copyOf(children);
+        }
+    }
+
+    public record Position(long id, int x, int y, int layer, int row) {}
+    public record Line(long from, long to, List<QuestFlowchartRouting.Point> points) {
+        public Line { points = List.copyOf(points); }
+    }
+
+    public record Geometry(List<Position> positions, List<Line> lines, int width, int height, Long anchor) {
+        public Geometry {
+            positions = List.copyOf(positions);
+            lines = List.copyOf(lines);
+        }
+
+        public int weight() {
+            return positions.size() + lines.stream().mapToInt(line -> line.points().size()).sum();
+        }
+
+        /** Reuse routes verbatim. A visible neighbour of only a hidden member is excluded by select. */
+        public Graph project(QuestLogSnapshot visible, long chapter, Long focus) {
+            Selection view = select(visible, chapter);
+            var nodes = new LinkedHashMap<Long, Node>();
+            for (Position p : positions) {
+                if (!view.selectedIds().contains(p.id())) continue;
+                nodes.put(p.id(), new Node(view.available().get(p.id()), p.x(), p.y(), p.layer(), p.row()));
+            }
+            var edges = new ArrayList<PositionedEdge>();
+            var routes = new HashMap<PositionedEdge, List<QuestFlowchartRouting.Point>>();
+            for (Line line : lines) {
+                if (!view.edges().contains(new Edge(line.from(), line.to()))) continue;
+                var edge = new PositionedEdge(nodes.get(line.from()), nodes.get(line.to()));
+                edges.add(edge);
+                routes.put(edge, line.points());
+            }
+            Long active = nodes.containsKey(focus) ? focus : null;
+            Long fallback = nodes.containsKey(anchor) ? anchor : visible.groups().stream()
+                    .flatMap(group -> group.chapters().stream()).filter(c -> c.id() == chapter)
+                    .flatMap(c -> c.entries().stream()).map(QuestLogSnapshot.Entry::questId)
+                    .filter(nodes::containsKey).findFirst().orElse(null);
+            return new Graph(List.copyOf(nodes.values()), edges, width, height,
+                    active != null ? active : fallback, active, routes);
+        }
+    }
+
+    public static Geometry compute(Shape shape) {
+        var available = new LinkedHashMap<Long, QuestLogSnapshot.GraphQuest>();
+        for (var v : shape.vertices()) {
+            available.put(v.id(), new QuestLogSnapshot.GraphQuest(v.id(), shape.chapter(), 0, "", "",
+                    false, false, false, false, 0, false, false, available.size(), v.parents(), v.children()));
+        }
+        var edges = new LinkedHashSet<Edge>();
+        for (var v : shape.vertices()) {
+            for (long id : v.parents()) if (available.containsKey(id)) edges.add(new Edge(id, v.id()));
+            for (long id : v.children()) if (available.containsKey(id)) edges.add(new Edge(v.id(), id));
+        }
+        var graph = create(new Selection(available, available.keySet(), List.copyOf(available.keySet()), edges), null);
+        return new Geometry(graph.nodes().stream().map(node -> new Position(node.quest().questId(),
+                node.x(), node.y(), node.layer(), node.row())).toList(),
+                graph.edges().stream().map(edge -> new Line(edge.from().quest().questId(),
+                        edge.to().quest().questId(), graph.route(edge))).toList(),
+                graph.width(), graph.height(), graph.anchorQuestId());
+    }
+
     private static Graph create(Selection selection, Long focusQuestId) {
         var available = selection.available();
         var orderedIds = selection.orderedIds();
