@@ -6,6 +6,9 @@ import net.minecraftforge.common.ForgeConfigSpec;
 
 /** Client journal and HUD settings. Live journal state belongs to the current-world session cache. */
 public final class Config {
+    public enum FlowchartComputeTiming { WORLD, JOURNAL, CHAPTER, ON_DEMAND }
+    public static final ForgeConfigSpec.EnumValue<FlowchartComputeTiming> FLOWCHART_COMPUTE_TIMING;
+
     public enum BlankDetailMode { IMAGE, BOOK, EMPTY }
 
     public enum DetailHeaderLayout {
@@ -55,6 +58,8 @@ public final class Config {
                 .define("showChapterProgress", false);
         SHOW_CHAPTER_DETAIL_PROGRESS = builder.comment("Show completed and total quest counts in the Chapter Detail task section.")
                 .define("showChapterDetailProgress", true);
+        FLOWCHART_COMPUTE_TIMING = builder.comment("Precompute at world sync, journal open, chapter browse, or on demand.")
+                .defineEnum("flowchartComputeTiming", FlowchartComputeTiming.CHAPTER);
         FLOWCHART_ENABLED = builder.comment("Allow the quest flowchart preview. Set false to hide its button and disable its shortcut.",
                         "Modpack authors can disable dependency previews to preserve discovery. This is a client setting, not a server-enforced lock.")
                 .define("flowchartEnabled", true);

@@ -1,6 +1,6 @@
 html, body, #flowchart-dialog { width: 300px; height: 200px; overflow: hidden; }
 #flowchart-dialog { position: relative; }
-#flowchart-title { position: absolute; left: 12px; top: 8px; }
+#flowchart-title { position: absolute; left: 12px; right: 24px; top: 8px; white-space: nowrap; }
 #flowchart-divider { position: absolute; left: 12px; right: 24px; top: 18px; height: 1px; }
 #flowchart-viewport, #flowchart-nodes, #flowchart-edges {
     position: absolute; width: 292px; height: 174px; overflow: hidden;

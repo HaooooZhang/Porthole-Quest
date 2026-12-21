@@ -45,6 +45,8 @@ On Forge, ApricityUI requires matching network channels on both sides during log
 
 You can rebind these keys in Minecraft's controls or right-click the **Quest Journal** item to open the journal.
 
+Use `/pq open` (or `/portholequest open`) to open the journal from chat.
+
 ## For modpack authors
 
 The Quest Journal (`portholequest:quest_journal`) is available in the **Tools & Utilities** creative tab and has no default crafting recipe. You can give it to players as a starting item or offer it as an FTB Quests reward.
@@ -56,8 +58,15 @@ To customize the journal, edit `config/portholequest-client.toml` on the client.
 | `journal.defaultChapterExpanded` | `true` | Start with chapters expanded |
 | `journal.showChapterProgress` | `false` | Show progress in the chapter list |
 | `journal.showChapterDetailProgress` | `true` | Show progress on the chapter detail page |
+| `journal.flowchartComputeTiming` | `CHAPTER` | Compute in the background while browsing a chapter. Other options are `WORLD`, `JOURNAL`, and `ON_DEMAND` |
 | `journal.flowchartEnabled` | `true` | Set to `false` to hide the flowchart button and disable its shortcut |
 | `hud.replacePinnedQuestHud` | `false` | Use the Porthole Quest HUD for pinned quests |
+
+### Set the reading order
+
+Enable FTB Quests editing mode, close its editor and run `/pq order` or `/portholequest order`. Drag rows within each chapter, then save. **Restore automatic** resets the selected chapter when you save.
+
+Distribute `config/portholequest/quest_order.json` with your pack or server. The server loads the file at startup and syncs the order to players. Singleplayer worlds in the same instance share the file. Newly added entries appear after manually ordered ones. The order applies to journal lists. Quest visibility, prerequisites, rewards and the flowchart retain their existing rules.
 
 ## Development
 

@@ -19,6 +19,15 @@ public final class ChapterEntryOrder {
         }
     }
 
+    public static List<Long> resolve(List<Long> automatic, List<Long> override) {
+        if (override == null || override.isEmpty()) return automatic;
+        var remaining = new java.util.LinkedHashSet<>(automatic);
+        var ordered = new ArrayList<Long>(automatic.size());
+        for (long entry : override) if (remaining.remove(entry)) ordered.add(entry);
+        ordered.addAll(remaining);
+        return List.copyOf(ordered);
+    }
+
     /** Input order is quests followed by links, each in its FTBQ file order. */
     public static List<Definition> sort(List<Definition> entries) {
         // Multiple entries for a target share a level but retain their own identity.

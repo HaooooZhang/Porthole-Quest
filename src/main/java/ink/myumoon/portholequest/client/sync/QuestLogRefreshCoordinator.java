@@ -18,6 +18,7 @@ public final class QuestLogRefreshCoordinator {
     private static final int PENDING_REFRESH_INTERVAL_TICKS = 5;
 
     private final FtbqBridge bridge;
+    private final FlowchartLayouts layouts;
     private final GuiSessionCache session = new GuiSessionCache();
     private final PendingQuestActions pendingActions = new PendingQuestActions();
     private final FtbqActionDispatcher actionDispatcher = new FtbqActionDispatcher();
@@ -27,6 +28,7 @@ public final class QuestLogRefreshCoordinator {
 
     public QuestLogRefreshCoordinator(FtbqBridge bridge) {
         this.bridge = bridge;
+        this.layouts = new FlowchartLayouts(bridge);
     }
 
     public boolean isAwaitingTeamData() {
@@ -47,15 +49,17 @@ public final class QuestLogRefreshCoordinator {
     }
 
     public PortholeQuestScreen createScreen(QuestLogSnapshot snapshot, GuiSessionCache.ListState state) {
-        settlePending(snapshot);
+        settlePending();
         var screen = new PortholeQuestScreen(snapshot, state, this::saveSession,
                 this::dispatch,
-                this::resumeAfterLink);
+                this::resumeAfterLink, bridge::readPage, bridge::readGraph, layouts);
         screen.setPendingActions(pendingActions.actions());
         return screen;
     }
 
     public void onClientTick(Minecraft minecraft) {
+        var active = minecraft.screen instanceof PortholeQuestScreen open ? open : null;
+        layouts.tick(active != null, active == null ? 0 : active.browsingChapter());
         if (minecraft.level == null || minecraft.player == null || minecraft.getConnection() == null) {
             reset(minecraft);
             return;
@@ -90,6 +94,10 @@ public final class QuestLogRefreshCoordinator {
 
     private void refresh(Minecraft minecraft, PortholeQuestScreen screen) {
         try {
+            if (screen == null) {
+                settlePending();
+                return;
+            }
             QuestLogReadResult result = bridge.capture();
             if (result.snapshot().isEmpty()) {
                 clearPendingActions();
@@ -97,8 +105,7 @@ public final class QuestLogRefreshCoordinator {
                 return;
             }
             QuestLogSnapshot snapshot = result.snapshot().orElseThrow();
-            if (screen == null) settlePending(snapshot);
-            else replaceOrUpdate(minecraft, screen, snapshot);
+            replaceOrUpdate(minecraft, screen, snapshot);
         } catch (RuntimeException exception) {
             clearPendingActions();
             fail(minecraft, screen, exception);
@@ -119,7 +126,8 @@ public final class QuestLogRefreshCoordinator {
             ftbqStateDirty = true;
             return;
         }
-        if (!pendingActions.begin(action, screen.snapshot(), System.nanoTime())) return;
+        if (!pendingActions.begin(action, screen.snapshot().fileGeneration(), screen.snapshot().teamId(),
+                bridge.readAction(action), System.nanoTime())) return;
         refreshTicks = Math.min(refreshTicks, PENDING_REFRESH_INTERVAL_TICKS - 1);
         try {
             actionDispatcher.send(action);
@@ -133,12 +141,12 @@ public final class QuestLogRefreshCoordinator {
         }
     }
 
-    private void settlePending(QuestLogSnapshot snapshot) {
+    private void settlePending() {
         long now = System.nanoTime();
         boolean unconfirmed = false;
         boolean failed = false;
         for (QuestAction action : pendingActions.actions()) {
-            var result = pendingActions.confirmation(action, snapshot);
+            var result = pendingActions.confirmation(action, bridge.fileGeneration(), bridge.currentTeam(), bridge.readAction(action));
             if (result == PendingQuestActions.Confirmation.WAITING && !pendingActions.isExpired(action, now)) continue;
             pendingActions.remove(action);
             unconfirmed |= result == PendingQuestActions.Confirmation.UNCONFIRMED;
@@ -149,6 +157,7 @@ public final class QuestLogRefreshCoordinator {
     }
 
     public void onLogout(Minecraft minecraft) {
+        layouts.reset();
         reset(minecraft);
     }
 
@@ -199,7 +208,7 @@ public final class QuestLogRefreshCoordinator {
             PortholeQuest.LOGGER.info("[PortholeQuest R4] Rebuilt Screen fileGeneration={} team={}",
                     snapshot.fileGeneration(), snapshot.teamId());
         } else {
-            settlePending(snapshot);
+            settlePending();
             screen.updateSnapshot(snapshot);
             screen.setPendingActions(pendingActions.actions());
         }

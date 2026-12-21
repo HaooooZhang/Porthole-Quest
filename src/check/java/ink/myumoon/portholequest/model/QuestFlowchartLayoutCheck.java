@@ -5,8 +5,219 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class QuestFlowchartLayoutCheck {
+    private static void checkCrossingIndex() {
+        var adjacent = QuestFlowchartRouting.CrossingIndex.build(
+                new int[]{0, 1, 2}, new int[]{0, 1}, new int[]{1, 2});
+        require(adjacent == QuestFlowchartRouting.CrossingIndex.EMPTY,
+                "Adjacent-column edges cannot cross strictly");
+
+        int[] columns = {0, 1, 2, 3, 4, 2, 1};
+        int[] from = {0, 4, 1, 2, 2, 5, 6};
+        int[] to = {4, 1, 0, 2, 5, 3, 1};
+        var index = QuestFlowchartRouting.CrossingIndex.build(columns, from, to);
+        require(index != null && index != QuestFlowchartRouting.CrossingIndex.EMPTY,
+                "Small mixed-width graph uses a crossing index");
+        for (int edge = 0; edge < from.length; edge++) {
+            int position = index.offsets()[edge];
+            int a = columns[from[edge]], b = columns[to[edge]];
+            for (int other = 0; other < from.length; other++) {
+                if (other == edge) continue;
+                int c = columns[from[other]], d = columns[to[other]];
+                if (strictlyInside(a, c, d) || strictlyInside(b, c, d)
+                        || strictlyInside(c, a, b) || strictlyInside(d, a, b)) {
+                    require(position < index.offsets()[edge + 1] && index.neighbors()[position++] == other,
+                            "Indexed neighbours contain each potentially intersecting edge once in original order");
+                }
+            }
+            require(position == index.offsets()[edge + 1],
+                    "Index excludes edge pairs with no possible strict crossing");
+        }
+
+        int[] manyFrom = new int[2400], manyTo = new int[2400];
+        for (int edge = 0; edge < manyFrom.length; edge++) {
+            manyFrom[edge] = edge % 2;
+            manyTo[edge] = 2 + edge % 2;
+        }
+        require(QuestFlowchartRouting.CrossingIndex.build(new int[]{0, 1, 2, 3}, manyFrom, manyTo) == null,
+                "Large overlapping intervals fall back without allocating an unbounded pair table");
+    }
+
+    private static boolean strictlyInside(int x, int a, int b) {
+        return Math.min(a, b) < x && x < Math.max(a, b);
+    }
+
+    private static void checkRoutingGrid() {
+        var grid = new QuestFlowchartRouting.Grid();
+        require(grid.reset(129, -65, 64), "Grid supports signed rows across word boundaries");
+        require(!grid.add(129, -65), "First placement occupies the cell");
+        for (int count = 2; count <= 4; count++) {
+            require(grid.add(129, -65), "Each additional node in one cell adds an overlap");
+        }
+        require(grid.reset(129, -65, 64) && !grid.add(129, -65), "Reset clears occupied cells");
+
+        int[] columns = {0, 129, 63, 64, 65, 127, 128, 129, 0, 129, 64, 64, 63, 65, 0};
+        int[] rows = {-65, 64, -65, -65, -65, -65, -65, -65, 64, -1, -2, 64, 64, 64, -1};
+        int[] from = {0, 1, 8, 7, 3, 11, 10, 14, 14, 6, 0, 4};
+        int[] to = {1, 0, 7, 8, 11, 3, 9, 9, 14, 7, 7, 13};
+        for (int phase = 0; phase < 4; phase++) {
+            final int omitted = phase == 0 ? -1 : phase == 1 ? 7 : phase == 2 ? 8 : 3;
+            require(grid.reset(129, -65, 64), "Grid resets between candidates");
+            var routing = new QuestFlowchartRouting.Workspace(columns.length, from, to);
+            for (int node = 0; node < columns.length; node++) {
+                routing.x[node] = 12 + 64 * columns[node];
+                routing.y[node] = 912 + 42 * rows[node];
+                routing.active[node] = node != omitted;
+                if (routing.active[node]) {
+                    require(!grid.add(columns[node], rows[node]), "Routing fixture uses distinct cells");
+                }
+            }
+            for (int threshold : new int[]{0, 1, 5, Integer.MAX_VALUE}) {
+                boolean complete = routing.evaluate(threshold);
+                int hits = routing.nodeHits;
+                int crossings = routing.crossingCount;
+                require(routing.evaluate(threshold, grid, columns, rows) == complete,
+                        "Grid matches pixel routing's early rejection at threshold " + threshold);
+                require(routing.nodeHits == hits && routing.crossingCount == crossings,
+                        "Grid matches pixel routing across signed rows, word boundaries and reversed edges");
+            }
+        }
+    }
+
+    private static void checkHitIndex() {
+        int unset = Integer.MIN_VALUE;
+        int[] columns = {0, 2, 1, 1};
+        int[] from = {0, 1, 0, 2}, to = {1, 0, 2, 3};
+        int[][] incident = {{0, 1, 2}, {0, 1}, {2, 3}, {3}};
+        var grid = new QuestFlowchartRouting.Grid();
+        var index = new QuestFlowchartRouting.HitIndex(from, to, columns, incident, 3);
+        int[] choices = {unset, -1, 0, 1};
+        for (int a : choices) for (int b : choices) for (int c : choices) for (int d : choices) {
+            int[] base = {a, b, c, d};
+            if (!fillHitGrid(grid, columns, base)) continue;
+            require(index.rebuild(grid, base, 3), "Small baseline index builds");
+            int[] old = hitCounts(grid, columns, base, from, to);
+            for (int edge = 0; edge < from.length; edge++) {
+                if (old[edge * 2] >= 0) {
+                    require(index.hits[edge * 2] == old[edge * 2], "Baseline horizontal hits match independently");
+                    if (columns[from[edge]] != columns[to[edge]] && base[from[edge]] != base[to[edge]])
+                        require(index.hits[edge * 2 + 1] == old[edge * 2 + 1], "Baseline vertical hits match independently");
+                }
+            }
+            for (int n = 0; n < base.length; n++) for (int value : choices) {
+                int[] candidate = base.clone(); candidate[n] = value;
+                if (value == base[n] || !fillHitGrid(grid, columns, candidate)) continue;
+                require(index.prepare(base, candidate, new int[]{n}, 1), "One changed node is indexed");
+                int[] actual = hitCounts(grid, columns, candidate, from, to);
+                for (int edge = 0; edge < from.length; edge++) {
+                    if (old[edge * 2] != actual[edge * 2] || old[edge * 2 + 1] != actual[edge * 2 + 1]
+                            || from[edge] == n || to[edge] == n)
+                        require(index.affected(edge), "Changed route must never be missed");
+                }
+            }
+            if (base[2] != unset && base[3] != unset && base[2] != base[3]) {
+                int[] swapped = base.clone(); swapped[2] = base[3]; swapped[3] = base[2];
+                require(fillHitGrid(grid, columns, swapped), "Swap retains distinct cells");
+                require(index.prepare(base, swapped, new int[]{2, 3}, 2), "Swap is indexed");
+                int[] actual = hitCounts(grid, columns, swapped, from, to);
+                for (int edge = 0; edge < from.length; edge++)
+                    if (old[2 * edge] != actual[2 * edge] || old[2 * edge + 1] != actual[2 * edge + 1]
+                            || from[edge] >= 2 || to[edge] >= 2)
+                        require(index.affected(edge), "Swap must not miss changed routes");
+            }
+        }
+    }
+
+    private static boolean fillHitGrid(QuestFlowchartRouting.Grid grid, int[] columns, int[] rows) {
+        require(grid.reset(2, -1, 1), "Small grid resets");
+        for (int i = 0; i < rows.length; i++)
+            if (rows[i] != Integer.MIN_VALUE && grid.add(columns[i], rows[i])) return false;
+        return true;
+    }
+
+    private static int[] hitCounts(QuestFlowchartRouting.Grid grid, int[] columns, int[] rows, int[] from, int[] to) {
+        int[] result = new int[from.length * 2];
+        java.util.Arrays.fill(result, -1);
+        for (int e = 0; e < from.length; e++) {
+            int a = from[e], b = to[e];
+            if (rows[a] == Integer.MIN_VALUE || rows[b] == Integer.MIN_VALUE) continue;
+            result[2 * e] = grid.hits(columns[a], rows[a], columns[b], rows[b], columns[b], rows[a]);
+            result[2 * e + 1] = grid.hits(columns[a], rows[a], columns[b], rows[b], columns[a], rows[b]);
+        }
+        return result;
+    }
+
+    private static void checkRouteCache() {
+        var cache = new QuestFlowchartLayout.RouteCache(4);
+        int[] rows = {-4, -2, 0, 2};
+        require(cache.lookup(rows) == -1L, "First lookup misses");
+        cache.store(3, 7);
+        rows[0] = 4;
+        require(cache.lookup(new int[]{-3, -1, 0, 4}) == ((3L << 32) | 7),
+                "Order-preserving stretch hits and stored key is independent");
+        require(cache.lookup(new int[]{-3, -1, 0, -1}) == -1L, "Equality differences miss");
+        var boundary = new QuestFlowchartLayout.RouteCache(4);
+        require(boundary.lookup(new int[]{-64, -1, 1, 64}) == -1L, "Bitmap boundary starts empty");
+        boundary.store(12, 13);
+        require(boundary.lookup(new int[]{-65, -2, 2, 65}) == ((12L << 32) | 13),
+                "Sorted fallback matches bitmap normalization across the boundary");
+        require(boundary.lookup(new int[]{-63, -1, 1, 63}) == ((12L << 32) | 13),
+                "Alternating back to bitmap preserves the key");
+        require(boundary.lookup(new int[]{Integer.MIN_VALUE, -65, 0, 65}) == -1L,
+                "Fallback distinguishes unassigned and zero");
+        // Exhaustive five-node inputs, compare each key to an independently sorted rank encoding.
+        int[] choices = {Integer.MIN_VALUE, -2, -1, 0, 1, 2};
+        for (int code = 0; code < 7776; code++) {
+            int value = code; int[] original = new int[5], stretched = new int[5], reference = new int[5];
+            var distinct = new java.util.TreeSet<Integer>(); distinct.add(0);
+            for (int j = 0; j < 5; j++) { original[j] = choices[value % 6]; value /= 6;
+                if (original[j] != Integer.MIN_VALUE) distinct.add(original[j]); }
+            var ordered = new java.util.ArrayList<>(distinct); int origin = ordered.indexOf(0);
+            for (int j = 0; j < 5; j++) {
+                reference[j] = original[j] == Integer.MIN_VALUE ? Integer.MIN_VALUE : ordered.indexOf(original[j]) - origin;
+                stretched[j] = original[j] == Integer.MIN_VALUE ? Integer.MIN_VALUE : original[j] * 100;
+            }
+            var exhaustive = new QuestFlowchartLayout.RouteCache(5);
+            require(exhaustive.lookup(original) == -1L, "Exhaustive fresh cache misses"); exhaustive.store(4, 2);
+            require(exhaustive.lookup(reference) == ((4L << 32) | 2), "Reference ranks agree");
+            require(exhaustive.lookup(stretched) == ((4L << 32) | 2), "Sorted fallback agrees after stretch");
+        }
+        var sentinel = new QuestFlowchartLayout.RouteCache(4);
+        require(sentinel.lookup(new int[]{Integer.MIN_VALUE, 1, 2, 4}) == -1L, "Unassigned first misses");
+        sentinel.store(5, 6);
+        require(sentinel.lookup(new int[]{Integer.MIN_VALUE, 1, 3, 4}) == ((5L << 32) | 6),
+                "Positive-only rows normalize with an unassigned node and no zero");
+        require(sentinel.lookup(new int[]{-4, 1, 3, 4}) == -1L, "Unassigned differs from any valid row");
+        int[] a = new int[33], b = new int[33];
+        a[0] = 1; b[1] = 31;
+        for (int i = 2; i < 33; i++) a[i] = b[i] = i - 1;
+        require(java.util.Arrays.hashCode(a) == java.util.Arrays.hashCode(b), "Fixture has a real hash collision");
+        var collision = new QuestFlowchartLayout.RouteCache(33);
+        require(collision.lookup(a) == -1L, "Collision fixture starts empty"); collision.store(8, 9);
+        require(collision.lookup(b) == -1L, "Hash collision requires full key equality");
+        collision.store(10, 11);
+        require(collision.lookup(a) == ((8L << 32) | 9) && collision.lookup(b) == ((10L << 32) | 11),
+                "Colliding entries retain distinct values");
+        var lru = new QuestFlowchartLayout.RouteCache(33);
+        for (int i = 0; i < 32; i++) {
+            int[] k = new int[33]; k[i] = 1;
+            require(lru.lookup(k) == -1L, "Distinct key misses"); lru.store(i, i);
+        }
+        int[] first = new int[33]; first[0] = 1;
+        require(lru.lookup(first) == 0L, "Oldest entry can be promoted");
+        int[] extra = new int[33]; extra[32] = 1;
+        require(lru.lookup(extra) == -1L, "New key misses"); lru.store(32, 32);
+        int[] second = new int[33]; second[1] = 1;
+        require(lru.lookup(second) == -1L && lru.lookup(first) == 0L, "LRU evicts second after promotion");
+        require(new QuestFlowchartLayout.RouteCache(4).lookup(new int[]{-3, -1, 0, 4}) == -1L,
+                "Contexts do not share entries");
+    }
+
     public static void main(String[] args) {
+        checkRouteCache();
         checkQuestStates();
+        checkRoutingGrid();
+        checkHitIndex();
+        checkCrossingIndex();
         var chapter = new QuestLogSnapshot.Chapter(100, 10, "Chapter", List.of(
                 entry(1, 100), linkedEntry(1, 100), entry(2, 100), entry(3, 100), entry(4, 100)));
         var group = new QuestLogSnapshot.Group(10, "Group", 0, List.of(chapter));
@@ -22,6 +233,26 @@ public final class QuestFlowchartLayoutCheck {
                 quest(40, 500, List.of(20L), List.of(), 8)));
 
         var chapterGraph = QuestFlowchartLayout.forChapter(snapshot, 100);
+        var shape = new QuestFlowchartLayout.Shape(100, snapshot.graphQuests().stream()
+                .filter(q -> q.questId() <= 20)
+                .map(q -> new QuestFlowchartLayout.Vertex(q.questId(), q.chapterId() == 100,
+                        q.dependencyQuestIds(), q.dependantQuestIds())).toList());
+        var geometry = QuestFlowchartLayout.compute(shape);
+        require(geometry.project(snapshot, 100, null).equals(chapterGraph),
+                "Full projection retains every legacy coordinate and route");
+        var partialChapter = new QuestLogSnapshot.Chapter(100, 10, "Chapter", List.of(
+                entry(1, 100), entry(2, 100), entry(4, 100)));
+        var partial = new QuestLogSnapshot(1, snapshot.teamId(), false,
+                List.of(new QuestLogSnapshot.Group(10, "Group", 0, List.of(partialChapter))),
+                Map.of(), Map.of(), Map.of(), "Book", "{}", snapshot.graphQuests());
+        var projected = geometry.project(partial, 100, 2L);
+        require(projected.node(3) == null && projected.node(20) == null,
+                "Hidden member and its exclusively connected external neighbour are absent");
+        require(projected.anchorQuestId() == 2L && projected.verticalAnchorQuestId() == 2L, "Focus is per opening");
+        require(projected.nodes().stream().allMatch(n -> n.equals(chapterGraph.node(n.quest().questId()))),
+                "Unlocking a hidden branch cannot move visible nodes");
+        require(projected.edges().size() == 2 && projected.edges().stream().allMatch(e ->
+                projected.route(e).equals(chapterGraph.route(e))), "Visible paths remain identical");
         require(ids(chapterGraph).equals(List.of(1L, 2L, 3L, 4L, 10L, 20L)),
                 "Chapter graph contains its quests and one-hop adjacent quests only: " + ids(chapterGraph));
         require(chapterGraph.nodes().stream().filter(node -> node.quest().questId() == 1).count() == 1,
@@ -37,10 +268,7 @@ public final class QuestFlowchartLayoutCheck {
                 "Acyclic dependencies lay out from left to right");
         require(chapterGraph.anchorQuestId() == 3L,
                 "Chapter entry focuses the leftmost prerequisite root");
-        require(chapterGraph.verticalAnchorQuestId() == null
-                        && chapterGraph.initialScrollY() + QuestFlowchartLayout.VIEWPORT_HEIGHT / 2d
-                        == chapterGraph.height() / 2d,
-                "Chapter entry keeps the main trunk centered vertically");
+        require(chapterGraph.verticalAnchorQuestId() == null, "Chapter entry has no explicit task focus");
         for (long questId : List.of(10L, 1L, 2L)) {
             require(chapterGraph.node(questId).y() + QuestFlowchartLayout.NODE_HEIGHT / 2 == chapterGraph.height() / 2,
                     "Longest dependency path stays on the vertical canvas centerline");
@@ -136,7 +364,7 @@ public final class QuestFlowchartLayoutCheck {
         require(cyclicGraph.height() == QuestFlowchartLayout.VIEWPORT_HEIGHT
                         && cyclicGraph.initialScrollY() == 0,
                 "A compact graph does not expose unnecessary vertical scrolling");
-        require(cyclicGraph.contentHeight() == QuestFlowchartLayout.VIEWPORT_HEIGHT
+        require(cyclicGraph.verticalViewport().contentHeight() == QuestFlowchartLayout.VIEWPORT_HEIGHT
                         && cyclicGraph.contentWidth() == QuestFlowchartLayout.VIEWPORT_WIDTH,
                 "Compact content uses the actual viewport without blank scroll ranges");
 
@@ -151,12 +379,36 @@ public final class QuestFlowchartLayoutCheck {
         require(star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::row).min().orElseThrow() == -2
                         && star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::row).max().orElseThrow() == 1,
                 "Regression fixture has more branches above the trunk than below");
-        double trunkY = star.node(1).y() + QuestFlowchartLayout.NODE_HEIGHT / 2d;
-        require(trunkY - star.initialScrollY() == QuestFlowchartLayout.VIEWPORT_HEIGHT / 2d
-                        && star.initialScrollY() <= star.contentHeight() - QuestFlowchartLayout.VIEWPORT_HEIGHT,
-                "Actual scroll bounds preserve trunk centering for an asymmetric tree");
-        require(star.contentHeight() < star.height(),
-                "Centering reserves only necessary trailing space, not the full symmetric canvas");
+        int starTop = star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::y).min().orElseThrow();
+        int starBottom = star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::bottom).max().orElseThrow();
+        require(star.initialScrollY() == 2
+                        && starTop - star.initialScrollY() == star.initialScrollY() + QuestFlowchartLayout.VIEWPORT_HEIGHT - starBottom,
+                "A fitting asymmetric chapter graph centers the overall visible bounds");
+        require(star.verticalViewport().contentHeight() == QuestFlowchartLayout.VIEWPORT_HEIGHT,
+                "A fitting graph does not expose a vertical scrollbar");
+
+        var source = new QuestFlowchartLayout.Node(starQuests.get(0), 12, 12, 0, 0);
+        var nearBranch = new QuestFlowchartLayout.Node(starQuests.get(1), 76, 54, 1, 1);
+        var farBranch = new QuestFlowchartLayout.Node(starQuests.get(2), 140, 96, 2, 2);
+        var shortEdge = new QuestFlowchartLayout.PositionedEdge(source, nearBranch);
+        var longEdge = new QuestFlowchartLayout.PositionedEdge(source, farBranch);
+        var forks = List.of(shortEdge, longEdge);
+        var split = QuestFlowchartRouting.plan(List.of(source, nearBranch, farBranch), forks);
+        require(!split.get(shortEdge).get(0).equals(split.get(longEdge).get(0)),
+                "Equal-cost elbows leave by different sides to avoid a shared segment");
+        var blocker = new QuestFlowchartLayout.Node(starQuests.get(3), 12, 54, 0, 1);
+        var blocked = QuestFlowchartRouting.plan(List.of(source, nearBranch, farBranch, blocker), forks);
+        require(blocked.get(shortEdge).get(0).equals(blocked.get(longEdge).get(0)),
+                "A shared segment is preferable to routing through a node");
+
+        // The reported quest opening has a 112px span, with both branches above the focused trunk.
+        var reportedTrunk = new QuestFlowchartLayout.Node(starQuests.get(0), 76, 96, 1, 0);
+        var reportedUpper = new QuestFlowchartLayout.Node(starQuests.get(1), 140, 12, 2, -2);
+        var reported = new QuestFlowchartLayout.Graph(List.of(reportedTrunk, reportedUpper), List.of(),
+                436, 220, 1L, 1L);
+        require(reported.verticalViewport().equals(new QuestFlowchartLayout.VerticalViewport(-19, 174, -19))
+                        && reported.initialScrollX() == 0,
+                "Compact quest opening keeps 31px above and below the nodes without shifting the horizontal viewport");
 
         var focus = new QuestFlowchartLayout.Node(starQuests.get(0), 400, 71, 0, 0);
         var far = new QuestFlowchartLayout.Node(starQuests.get(starQuests.size() - 1), 800, 71, 1, 0);
@@ -164,6 +416,30 @@ public final class QuestFlowchartLayoutCheck {
         require(focus.x() + QuestFlowchartLayout.NODE_WIDTH / 2d - focused.initialScrollX()
                         == QuestFlowchartLayout.VIEWPORT_WIDTH / 2d,
                 "Quest focus uses the same viewport width as the dialog");
+
+        var upper = new QuestFlowchartLayout.Node(starQuests.get(0), 12, 12, 0, -10);
+        var outside = new QuestFlowchartLayout.Node(starQuests.get(starQuests.size() - 1), 400, 432, 1, 0);
+        var hiddenTrunk = new QuestFlowchartLayout.Graph(List.of(upper, outside), List.of(), 440, 892, 1L, null);
+        require(hiddenTrunk.initialScrollY() == 0, "An empty chapter viewport falls back to its visible anchor");
+        var partialNode = new QuestFlowchartLayout.Node(starQuests.get(starQuests.size() - 1), 291, 432, 1, 0);
+        var visibleTrunk = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 1L, null);
+        require(visibleTrunk.initialScrollY() == 298,
+                "A tall chapter opening clamps trunk centering to the bottom visible margin");
+        var upperFocus = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 1L, 1L);
+        require(upperFocus.initialScrollY() == 0, "Explicit quest focus still takes precedence");
+        var lowerFocus = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 5L, 5L);
+        require(lowerFocus.initialScrollY() == 298 && lowerFocus.verticalViewport().contentHeight() == 472,
+                "A focused task near the bottom cannot scroll beyond the visible bounds plus padding");
+
+        var tallTop = new QuestFlowchartLayout.Node(starQuests.get(1), 140, 684, 2, -1);
+        var tallFocus = new QuestFlowchartLayout.Node(starQuests.get(0), 12, 726, 0, 0);
+        var tallBottom = new QuestFlowchartLayout.Node(starQuests.get(starQuests.size() - 1), 268, 1440, 4, 17);
+        var tall = new QuestFlowchartLayout.Graph(List.of(tallTop, tallFocus, tallBottom), List.of(),
+                628, 1480, 1L, 1L);
+        var tallViewport = tall.verticalViewport();
+        require(tallViewport.equals(new QuestFlowchartLayout.VerticalViewport(672, 808, 672))
+                        && tallViewport.origin() + tallViewport.contentHeight() - QuestFlowchartLayout.VIEWPORT_HEIGHT == 1306,
+                "A one-sided tall graph leaves 12px at both ends and clamps the opening to the top");
 
         var crossingGraph = QuestFlowchartLayout.forChapter(crossingSnapshot(), 100);
         require(adjacentLayerCrossings(crossingGraph) == 0,

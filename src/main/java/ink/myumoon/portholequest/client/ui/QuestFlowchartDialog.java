@@ -48,7 +48,7 @@ public final class QuestFlowchartDialog {
     private Map<Long, QuestFlowchartLayout.Node> nodesById;
     private List<EdgePath> edges;
     private int contentWidth;
-    private int contentHeight;
+    private QuestFlowchartLayout.VerticalViewport verticalViewport;
     private double scrollX;
     private double scrollY;
     private DragTarget dragTarget = DragTarget.NONE;
@@ -70,7 +70,7 @@ public final class QuestFlowchartDialog {
 
     public QuestFlowchartDialog(QuestFlowchartLayout.Graph graph, Set<Long> chapterQuestIds) {
         updateGraph(graph, chapterQuestIds);
-        setScroll(graph.initialScrollX(), graph.initialScrollY());
+        setScroll(graph.initialScrollX(), verticalViewport.initialScroll());
     }
 
     /** Replace quest state while keeping the viewport on the current part of the graph. */
@@ -88,7 +88,7 @@ public final class QuestFlowchartDialog {
         nodesById = Map.copyOf(byId);
         edges = graph.edges().stream().map(edge -> EdgePath.of(edge, graph.route(edge))).toList();
         contentWidth = graph.contentWidth();
-        contentHeight = graph.contentHeight();
+        verticalViewport = graph.verticalViewport();
         setScroll(scrollX, scrollY);
         invalidateView();
     }
@@ -215,7 +215,7 @@ public final class QuestFlowchartDialog {
         if (viewDirty) {
             syncNodes(document, openQuest);
             horizontalBar.setInlineStyleProperty("display", contentWidth > VIEW_WIDTH ? "block" : "none");
-            verticalBar.setInlineStyleProperty("display", contentHeight > VIEW_HEIGHT ? "block" : "none");
+            verticalBar.setInlineStyleProperty("display", verticalViewport.contentHeight() > VIEW_HEIGHT ? "block" : "none");
             document.commitRenderState();
             viewDirty = false;
         }
@@ -228,7 +228,8 @@ public final class QuestFlowchartDialog {
 
     private void setScroll(double x, double y) {
         double nextX = net.minecraft.util.Mth.clamp(x, 0, contentWidth - VIEW_WIDTH);
-        double nextY = net.minecraft.util.Mth.clamp(y, 0, contentHeight - VIEW_HEIGHT);
+        int origin = verticalViewport.origin();
+        double nextY = net.minecraft.util.Mth.clamp(y, origin, origin + verticalViewport.contentHeight() - VIEW_HEIGHT);
         if (nextX == scrollX && nextY == scrollY) return;
         scrollX = nextX;
         scrollY = nextY;
@@ -322,7 +323,7 @@ public final class QuestFlowchartDialog {
             if (position < bar.offset() || position >= bar.offset() + bar.thumbSize()) {
                 double value = bar.scrollDelta(position - bar.thumbSize() / 2);
                 if (horizontal) setScroll(value, scrollY);
-                else setScroll(scrollX, value);
+                else setScroll(scrollX, verticalViewport.origin() + value);
             }
         }
         dragTarget = target;
@@ -335,7 +336,7 @@ public final class QuestFlowchartDialog {
     }
 
     private Scrollbar verticalScrollbar() {
-        return scrollbar(VIEW_HEIGHT, contentHeight, scrollY, 14);
+        return scrollbar(VIEW_HEIGHT, verticalViewport.contentHeight(), scrollY - verticalViewport.origin(), 14);
     }
 
     private static Scrollbar scrollbar(int length, int content, double scroll, int minimumThumb) {
@@ -374,6 +375,7 @@ public final class QuestFlowchartDialog {
     }
 
     private void drawScrollbars(GuiGraphics graphics) {
+        int contentHeight = verticalViewport.contentHeight();
         if (contentWidth == VIEW_WIDTH && contentHeight == VIEW_HEIGHT) return;
         var pose = graphics.pose();
         pose.pushPose();

@@ -34,6 +34,9 @@ public final class PortholeQuestClient {
     public static void setupClient(FMLClientSetupEvent event) {
         ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
                 () -> new ConfigScreenHandler.ConfigScreenFactory(JournalConfigScreen::new));
+        ink.myumoon.portholequest.order.OrderServer.setClientHandler(
+                ink.myumoon.portholequest.client.sync.ClientOrders::receive);
+        MinecraftForge.EVENT_BUS.addListener(JOURNAL::registerCommands);
         MinecraftForge.EVENT_BUS.addListener(JOURNAL::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(PinnedQuestHud::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(JOURNAL::onJournalUse);

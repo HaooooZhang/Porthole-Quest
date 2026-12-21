@@ -21,7 +21,7 @@ public final class DetailSelectionCheck {
                 new QuestLogSnapshot.Chapter(20, 0, "Two", List.of(link, otherLink))));
         var chapterHeaders = Map.of(10L, new QuestLogSnapshot.ChapterHeader("\"\"", true, false),
                 20L, new QuestLogSnapshot.ChapterHeader("\"\"", true, false));
-        var headers = Map.of(1L, new QuestLogSnapshot.QuestHeader("Subtitle", "\"\"", true, true));
+        var headers = Map.of(1L, new QuestLogSnapshot.QuestHeader("Subtitle", true, true));
         var snapshot = new QuestLogSnapshot(1, UUID.randomUUID(), false, List.of(group), chapterHeaders, headers);
         var selected = ScreenViewState.quest(link);
         check(selected.retainValid(snapshot).equals(selected), "Link is valid in the available snapshot");
@@ -35,7 +35,7 @@ public final class DetailSelectionCheck {
         check(selected.retainValid(replaced).equals(ScreenViewState.BLANK),
                 "Deleted link must not restore another same-target entry");
         var hidden = new QuestLogSnapshot(1, snapshot.teamId(), false, List.of(group), chapterHeaders,
-                Map.of(1L, new QuestLogSnapshot.QuestHeader("", "\"\"", false, false)));
+                Map.of(1L, new QuestLogSnapshot.QuestHeader("", false, false)));
         check(selected.retainValid(hidden).equals(ScreenViewState.BLANK), "Hidden detail not selectable");
         var finished = new QuestLogSnapshot.Entry(2, 1, 20, "Quest", true, true, true, true, 100, false, false);
         var filtered = new QuestLogSnapshot(1, snapshot.teamId(), false, List.of(new QuestLogSnapshot.Group(0, "", 0,

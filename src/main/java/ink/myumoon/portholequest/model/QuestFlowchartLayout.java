@@ -14,7 +14,7 @@ import java.util.Set;
 
 /** Finite, stable left-to-right layout for the read-only quest dependency preview. */
 public final class QuestFlowchartLayout {
-    public static final String REVISION = "r33-lane-packing-5";
+    public static final String REVISION = "r34-branch-ports";
     public static final int VIEWPORT_WIDTH = 292;
     public static final int VIEWPORT_HEIGHT = 174;
     public static final int NODE_WIDTH = 28;
@@ -122,6 +122,78 @@ public final class QuestFlowchartLayout {
         }
 
         return new Selection(available, selected, orderedIds, edges);
+    }
+
+    /** Only structural IDs cross the worker boundary. Members precede one-hop neighbours. */
+    public record Shape(long chapter, List<Vertex> vertices) {
+        public Shape { vertices = List.copyOf(vertices); }
+    }
+
+    public record Vertex(long id, boolean member, List<Long> parents, List<Long> children) {
+        public Vertex {
+            parents = List.copyOf(parents);
+            children = List.copyOf(children);
+        }
+    }
+
+    public record Position(long id, int x, int y, int layer, int row) {}
+    public record Line(long from, long to, List<QuestFlowchartRouting.Point> points) {
+        public Line { points = List.copyOf(points); }
+    }
+
+    public record Geometry(List<Position> positions, List<Line> lines, int width, int height, Long anchor) {
+        public Geometry {
+            positions = List.copyOf(positions);
+            lines = List.copyOf(lines);
+        }
+
+        public int weight() {
+            return positions.size() + lines.stream().mapToInt(line -> line.points().size()).sum();
+        }
+
+        /** Reuse routes verbatim. A visible neighbour of only a hidden member is excluded by select. */
+        public Graph project(QuestLogSnapshot visible, long chapter, Long focus) {
+            Selection view = select(visible, chapter);
+            var nodes = new LinkedHashMap<Long, Node>();
+            for (Position p : positions) {
+                if (!view.selectedIds().contains(p.id())) continue;
+                nodes.put(p.id(), new Node(view.available().get(p.id()), p.x(), p.y(), p.layer(), p.row()));
+            }
+            var edges = new ArrayList<PositionedEdge>();
+            var routes = new HashMap<PositionedEdge, List<QuestFlowchartRouting.Point>>();
+            for (Line line : lines) {
+                if (!view.edges().contains(new Edge(line.from(), line.to()))) continue;
+                var edge = new PositionedEdge(nodes.get(line.from()), nodes.get(line.to()));
+                edges.add(edge);
+                routes.put(edge, line.points());
+            }
+            Long active = nodes.containsKey(focus) ? focus : null;
+            Long fallback = nodes.containsKey(anchor) ? anchor : visible.groups().stream()
+                    .flatMap(group -> group.chapters().stream()).filter(c -> c.id() == chapter)
+                    .flatMap(c -> c.entries().stream()).map(QuestLogSnapshot.Entry::questId)
+                    .filter(nodes::containsKey).findFirst().orElse(null);
+            return new Graph(List.copyOf(nodes.values()), edges, width, height,
+                    active != null ? active : fallback, active, routes);
+        }
+    }
+
+    public static Geometry compute(Shape shape) {
+        var available = new LinkedHashMap<Long, QuestLogSnapshot.GraphQuest>();
+        for (var v : shape.vertices()) {
+            available.put(v.id(), new QuestLogSnapshot.GraphQuest(v.id(), shape.chapter(), 0, "", "",
+                    false, false, false, false, 0, false, false, available.size(), v.parents(), v.children()));
+        }
+        var edges = new LinkedHashSet<Edge>();
+        for (var v : shape.vertices()) {
+            for (long id : v.parents()) if (available.containsKey(id)) edges.add(new Edge(id, v.id()));
+            for (long id : v.children()) if (available.containsKey(id)) edges.add(new Edge(v.id(), id));
+        }
+        var graph = create(new Selection(available, available.keySet(), List.copyOf(available.keySet()), edges), null);
+        return new Geometry(graph.nodes().stream().map(node -> new Position(node.quest().questId(),
+                node.x(), node.y(), node.layer(), node.row())).toList(),
+                graph.edges().stream().map(edge -> new Line(edge.from().quest().questId(),
+                        edge.to().quest().questId(), graph.route(edge))).toList(),
+                graph.width(), graph.height(), graph.anchorQuestId());
     }
 
     private static Graph create(Selection selection, Long focusQuestId) {
@@ -253,7 +325,9 @@ public final class QuestFlowchartLayout {
         var scoring = new ScoringContext(ids, edges, layers);
         var rows = placeBranches(branches, incoming, outgoing, trunk, scoring);
         var currentScore = scoring.score(rows, null);
-        if (currentScore.nodeHits() == 0 && currentScore.crossings() == 0) return rows.toMap();
+        if (currentScore.nodeHits() == 0 && currentScore.crossings() == 0) {
+            return separateBranches(branches, rows, scoring);
+        }
         // Two alternative insertion orders handle branches trapped on the wrong
         // sides. Ordinary trees take the first pass; this search stays bounded.
         var largestFirst = new ArrayList<>(branches);
@@ -261,11 +335,61 @@ public final class QuestFlowchartLayout {
         var smallestFirst = new ArrayList<>(largestFirst);
         java.util.Collections.reverse(smallestFirst);
         for (var insertionOrder : List.of(largestFirst, smallestFirst)) {
+            // An identical ordered input starts from the same trunk and cannot win a strict tie.
+            if (insertionOrder.equals(branches) || (insertionOrder != largestFirst && insertionOrder.equals(largestFirst))) continue;
             var candidate = placeBranches(insertionOrder, incoming, outgoing, trunk, scoring);
             var candidateScore = scoring.score(candidate, null);
             if (candidateScore.compareTo(currentScore) < 0) {
                 rows = candidate;
                 currentScore = candidateScore;
+            }
+        }
+        return separateBranches(branches, rows, scoring);
+    }
+
+    // Only reconsider outgoing branches at a trunk merge. Mirroring preserves
+    // the trunk, the canvas extent and all relative distances within the branch.
+    private static Map<Long, Integer> separateBranches(List<List<List<Long>>> branches,
+            RowAssignments rows, ScoringContext s) {
+        var routes = s.routing;
+        boolean ready = false;
+        int attempts = 0;
+        for (var branch : branches) {
+            if (attempts >= 8) break;
+            boolean conflict = false;
+            search:
+            for (var path : branch) for (long id : path) {
+                int child = s.indices.get(id);
+                for (int out : s.incident[child]) {
+                    int joint = s.from[out];
+                    if (s.to[out] != child || rows.values[joint] != 0) continue;
+                    for (int in : s.incident[joint]) {
+                        if (s.to[in] != joint || Integer.signum(rows.values[s.from[in]])
+                                != Integer.signum(rows.values[child])) continue;
+                        if (!ready) {
+                            s.pixelRoutes(rows);
+                            ready = true;
+                        }
+                        if (routes.sharesVerticalPort(in, out)) {
+                            conflict = true;
+                            break search;
+                        }
+                    }
+                }
+            }
+            if (!conflict) continue;
+            attempts++;
+            var trial = new RowAssignments(s);
+            trial.copyFrom(rows);
+            for (var path : branch) for (long id : path) trial.values[s.indices.get(id)] *= -1;
+            int hits = routes.nodeHits, crossings = routes.crossingCount;
+            long shared = routes.sharedLength();
+            ready = false;
+            if (s.score(trial, null).overlaps() != 0) continue;
+            s.pixelRoutes(trial);
+            if (routes.nodeHits <= hits && routes.crossingCount <= crossings && routes.sharedLength() < shared) {
+                rows = trial;
+                ready = true;
             }
         }
         return rows.toMap();
@@ -276,25 +400,37 @@ public final class QuestFlowchartLayout {
             ScoringContext scoring) {
         var rows = new RowAssignments(scoring);
         for (long id : trunk) rows.put(id, 0);
+        var candidate = new RowAssignments(scoring);
+        var trial = new Trial(scoring, rows, candidate);
+        var occupied = new CommittedGrid(scoring);
+        var indexedBranches = new ArrayList<int[][]>(branches.size());
         for (var branch : branches) {
-            RowAssignments best = null;
+            int[][] lanes = new int[branch.size()][];
+            for (int lane = 0; lane < lanes.length; lane++) lanes[lane] = scoring.indexPath(branch.get(lane));
+            indexedBranches.add(lanes);
             LayoutScore bestScore = null;
+            int bestSide = 0, bestOffset = 0;
             int span = span(rows);
-            for (int side : List.of(-1, 1)) for (int offset = 0; offset <= span; offset++) {
-                var candidate = rows.copy();
-                // The longest path is innermost; earlier nested forks go farther
-                // out so their connectors do not cut through later descendants.
-                for (int lane = 0; lane < branch.size(); lane++) {
-                    int row = side * (offset + lane + 1);
-                    branch.get(lane).forEach(id -> candidate.put(id, row));
-                }
-                var score = scoring.score(candidate, bestScore);
-                if (bestScore == null || score.compareTo(bestScore) < 0) {
-                    best = candidate;
-                    bestScore = score;
+            occupied.rebuild(rows, span);
+            for (int side = -1; side <= 1; side += 2) for (int offset = 0; offset <= span; offset++) {
+                // None of this branch's nodes have been placed yet.
+                if (bestScore != null && bestScore.overlaps() == 0 && occupied.blocks(lanes, side, offset)) continue;
+                trial.begin();
+                try {
+                    for (int lane = 0; lane < lanes.length; lane++) {
+                        trial.set(lanes[lane], side * (offset + lane + 1));
+                    }
+                    var score = trial.score(bestScore);
+                    if (bestScore == null || score.compareTo(bestScore) < 0) {
+                        bestSide = side;
+                        bestOffset = offset;
+                        bestScore = score;
+                    }
+                } finally {
+                    trial.rollback();
                 }
             }
-            rows = best;
+            trial.place(lanes, bestSide, bestOffset);
         }
         // Bounded local improvement: move or swap complete paths and flip whole
         // branches. Actual node/line geometry decides whether a lane can be reused.
@@ -317,69 +453,90 @@ public final class QuestFlowchartLayout {
                 previous = id;
             }
         }
+        int[][] segments = new int[paths.size()][];
+        for (int i = 0; i < segments.length; i++) segments[i] = scoring.indexPath(paths.get(i));
         var bestScore = scoring.score(rows, null);
+        occupied.rebuild(rows, span(rows));
         for (int pass = 0; pass < 4; pass++) {
             boolean improved = false;
-            for (var branch : branches) {
-                int side = Integer.signum(rows.get(branch.get(0).get(0)));
-                var currentRows = rows;
-                int inner = branch.stream().flatMap(List::stream).mapToInt(id -> Math.abs(currentRows.get(id))).min().orElse(1);
+            for (var branch : indexedBranches) {
+                int side = Integer.signum(rows.values[branch[0][0]]);
+                int inner = Integer.MAX_VALUE;
+                for (int[] path : branch) for (int id : path) inner = Math.min(inner, Math.abs(rows.values[id]));
                 int currentSpan = span(rows);
                 for (int offset = 1 - inner; offset <= currentSpan; offset++) {
-                    var candidate = rows.copy();
-                    for (var path : branch) for (long id : path) candidate.put(id, -side * (Math.abs(rows.get(id)) + offset));
-                    var candidateScore = scoring.score(candidate, bestScore);
-                    if (candidateScore.compareTo(bestScore) < 0) {
-                        rows = candidate;
-                        bestScore = candidateScore;
-                        improved = true;
-                        break;
+                    if (bestScore.overlaps() == 0 && occupied.blocksFlip(branch, rows, side, offset)) continue;
+                    trial.begin();
+                    try {
+                        for (int[] path : branch) for (int id : path) {
+                            trial.set(id, -side * (Math.abs(rows.values[id]) + offset));
+                        }
+                        var candidateScore = trial.score(bestScore);
+                        if (candidateScore.compareTo(bestScore) < 0) {
+                            trial.commit();
+                            bestScore = candidateScore;
+                            occupied.rebuild(rows, span(rows));
+                            improved = true;
+                            break;
+                        }
+                    } finally {
+                        trial.rollback();
                     }
                 }
             }
-            for (var path : paths) {
-                int current = rows.get(path.get(0));
+            for (int[] path : segments) {
+                int current = rows.values[path[0]];
                 int side = Integer.signum(current);
                 int currentSpan = span(rows);
                 for (int distance = 1; distance <= currentSpan + 1; distance++) {
                     int target = side * distance;
                     if (target == current) continue;
-                    for (boolean insert : List.of(false, true)) {
-                        var candidate = rows.copy();
-                        if (insert) {
-                            // Open a lane before moving into it. This allows two
-                            // crowded fork tips to move together instead of getting
-                            // stuck behind a temporarily worse one-path move.
-                            for (var other : paths) {
-                                int row = rows.get(other.get(0));
-                                if (other != path && Integer.signum(row) == side && Math.abs(row) >= distance) {
-                                    other.forEach(id -> candidate.put(id, row + side));
+                    for (int insert = 0; insert <= 1; insert++) {
+                        // Every segment moves as a unit. Insertion can free the target,
+                        // so a blocked direct move must still try the second candidate.
+                        if (insert == 0 && bestScore.overlaps() == 0 && occupied.blocks(path, target)) continue;
+                        trial.begin();
+                        try {
+                            if (insert == 1) {
+                                for (int[] other : segments) {
+                                    int row = rows.values[other[0]];
+                                    if (other != path && Integer.signum(row) == side && Math.abs(row) >= distance) {
+                                        trial.set(other, row + side);
+                                    }
                                 }
                             }
-                        }
-                        path.forEach(id -> candidate.put(id, target));
-                        var candidateScore = scoring.score(candidate, bestScore);
-                        if (candidateScore.compareTo(bestScore) < 0) {
-                            rows = candidate;
-                            bestScore = candidateScore;
-                            current = target;
-                            improved = true;
+                            trial.set(path, target);
+                            var candidateScore = trial.score(bestScore);
+                            if (candidateScore.compareTo(bestScore) < 0) {
+                                trial.commit();
+                                bestScore = candidateScore;
+                                occupied.rebuild(rows, span(rows));
+                                current = target;
+                                improved = true;
+                            }
+                        } finally {
+                            trial.rollback();
                         }
                     }
                 }
             }
-            for (int a = 0; a < paths.size(); a++) for (int b = a + 1; b < paths.size(); b++) {
-                var first = paths.get(a); var second = paths.get(b);
-                int firstRow = rows.get(first.get(0)), secondRow = rows.get(second.get(0));
+            for (int a = 0; a < segments.length; a++) for (int b = a + 1; b < segments.length; b++) {
+                int[] first = segments[a], second = segments[b];
+                int firstRow = rows.values[first[0]], secondRow = rows.values[second[0]];
                 if (firstRow == secondRow || Integer.signum(firstRow) != Integer.signum(secondRow)) continue;
-                var candidate = rows.copy();
-                first.forEach(id -> candidate.put(id, secondRow));
-                second.forEach(id -> candidate.put(id, firstRow));
-                var candidateScore = scoring.score(candidate, bestScore);
-                if (candidateScore.compareTo(bestScore) < 0) {
-                    rows = candidate;
-                    bestScore = candidateScore;
-                    improved = true;
+                trial.begin();
+                try {
+                    trial.set(first, secondRow);
+                    trial.set(second, firstRow);
+                    var candidateScore = trial.score(bestScore);
+                    if (candidateScore.compareTo(bestScore) < 0) {
+                        trial.commit();
+                        bestScore = candidateScore;
+                        occupied.rebuild(rows, span(rows));
+                        improved = true;
+                    }
+                } finally {
+                    trial.rollback();
                 }
             }
             if (!improved) break;
@@ -487,7 +644,7 @@ public final class QuestFlowchartLayout {
     private static final class RowAssignments {
         static final int UNASSIGNED = Integer.MIN_VALUE;
         private final ScoringContext context;
-        private final int[] values;
+        private int[] values;
 
         RowAssignments(ScoringContext context) {
             this.context = context;
@@ -495,13 +652,16 @@ public final class QuestFlowchartLayout {
             Arrays.fill(values, UNASSIGNED);
         }
 
-        private RowAssignments(RowAssignments original) {
-            context = original.context;
-            values = original.values.clone();
+        void copyFrom(RowAssignments source) {
+            System.arraycopy(source.values, 0, values, 0, values.length);
         }
 
-        RowAssignments copy() { return new RowAssignments(this); }
-        int get(long id) { return values[context.indices.get(id)]; }
+        void swap(RowAssignments other) {
+            int[] previous = values;
+            values = other.values;
+            other.values = previous;
+        }
+
         void put(long id, int row) { values[context.indices.get(id)] = row; }
 
         Map<Long, Integer> toMap() {
@@ -513,12 +673,368 @@ public final class QuestFlowchartLayout {
         }
     }
 
+    /** Separate from trial scoring. Reject only collisions with stationary nodes. */
+    private static final class CommittedGrid {
+        private final ScoringContext scoring;
+        private final QuestFlowchartRouting.Grid grid = new QuestFlowchartRouting.Grid();
+        private boolean valid;
+
+        CommittedGrid(ScoringContext scoring) { this.scoring = scoring; }
+
+        void rebuild(RowAssignments rows, int span) {
+            valid = grid.reset(scoring.maxColumn, -span, span);
+            if (!valid) return;
+            for (int i = 0; i < rows.values.length; i++) {
+                int row = rows.values[i];
+                if (row != RowAssignments.UNASSIGNED && grid.add(scoring.layers[i], row)) {
+                    valid = false;
+                    return;
+                }
+            }
+        }
+
+        boolean blocks(int[] path, int target) {
+            if (!valid) return false;
+            for (int id : path) if (grid.contains(scoring.layers[id], target)) return true;
+            return false;
+        }
+
+        boolean blocks(int[][] lanes, int side, int offset) {
+            for (int lane = 0; lane < lanes.length; lane++) {
+                if (blocks(lanes[lane], side * (offset + lane + 1))) return true;
+            }
+            return false;
+        }
+
+        boolean blocksFlip(int[][] branch, RowAssignments rows, int side, int offset) {
+            if (!valid) return false;
+            // All paths in a branch stay on the same side until flipped together.
+            for (int[] path : branch) for (int id : path) {
+                int target = -side * (Math.abs(rows.values[id]) + offset);
+                if (grid.contains(scoring.layers[id], target)) return true;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Trial deltas are relative to the last accepted layout, never to the
+     * preceding trial. Rebuild only on acceptance; never seed from a short-
+     * circuited LayoutScore, which need not contain the true secondary costs.
+     */
+    private static final class Trial {
+        private static final int NONE = RowAssignments.UNASSIGNED;
+        private final ScoringContext s;
+        private final RowAssignments base, candidate;
+        private final int[] changed, nodeStamp, edgeStamp, radii;
+        private int[] counts;
+        private int window;
+        private final QuestFlowchartRouting.Grid grid = new QuestFlowchartRouting.Grid();
+        private final int radius, width;
+        private int generation, size, span, distance, length, inward, overlaps;
+        private boolean enabled, inRange, indexed;
+        private final QuestFlowchartRouting.HitIndex index;
+
+        Trial(ScoringContext s, RowAssignments base, RowAssignments candidate) {
+            this.s = s;
+            this.base = base;
+            this.candidate = candidate;
+            int n = s.ids.size();
+            changed = new int[n];
+            nodeStamp = new int[n];
+            edgeStamp = new int[s.from.length];
+            width = s.maxColumn + 1;
+            radius = n;
+            index = new QuestFlowchartRouting.HitIndex(s.from, s.to, s.layers, s.incident, width);
+            radii = new int[radius + 1];
+            candidate.copyFrom(base);
+            rebuild();
+        }
+
+        private void rebuild() {
+            indexed = false;
+            rebuildGrid();
+            if (enabled) {
+                if (overlaps == 0) indexed = index.rebuild(grid, base.values, span);
+                return;
+            }
+            // Wide committed rows can exceed the delta window. Reuse the inactive trial
+            // grid to seed the index; full scoring uses ScoringContext's separate grid.
+            int extent = span(base);
+            if (!grid.reset(s.maxColumn, -extent, extent)) return;
+            for (int i = 0; i < base.values.length; i++) {
+                int row = base.values[i];
+                if (row != NONE && grid.add(s.layers[i], row)) return;
+            }
+            indexed = index.rebuild(grid, base.values, extent);
+        }
+
+        private void rebuildGrid() {
+            // Long chains can have hundreds of columns but only one occupied
+            // row. Grow with committed height, not with speculative outliers.
+            int height = span(base);
+            // In a narrow fan, trial rows often go beyond the current span.
+            // Keeping the full height is cheap there and avoids dense rescoring.
+            int needed = width <= 8 ? radius : (int) Math.min(radius, Math.max(8L, 2L * height + 1));
+            if (counts == null || height >= window && needed > window) {
+                long cells = (2L * needed + 1) * width;
+                if (cells > 1_048_576) {
+                    enabled = false;
+                    return;
+                }
+                window = needed;
+                counts = new int[(int) cells];
+            } else {
+                Arrays.fill(counts, 0);
+            }
+            enabled = height <= window && grid.reset(s.maxColumn, -window, window);
+            if (!enabled) return;
+            Arrays.fill(radii, 0);
+            span = distance = length = inward = overlaps = 0;
+            for (int i = 0; i < base.values.length; i++) {
+                int row = base.values[i];
+                if (row == NONE) continue;
+                occupy(i, row, 1);
+                span = Math.max(span, Math.abs(row));
+                distance += Math.abs(row);
+            }
+            for (int e = 0; e < s.from.length; e++) {
+                int a = base.values[s.from[e]], b = base.values[s.to[e]];
+                if (a == NONE || b == NONE) continue;
+                length += Math.abs(a - b);
+                inward += bend(e, a, b);
+            }
+        }
+
+        private int bend(int edge, int a, int b) {
+            return b != 0 && s.parentCounts[s.to[edge]] == 1
+                    ? Math.max(0, Math.abs(a) - Math.abs(b)) : 0;
+        }
+
+        private void occupy(int id, int row, int delta) {
+            if (row == NONE) return;
+            radii[Math.abs(row)] += delta;
+            int col = s.layers[id], cell = (row + window) * width + col;
+            if (delta > 0) {
+                if (counts[cell]++ == 0) grid.add(col, row);
+                else overlaps++;
+            } else {
+                if (--counts[cell] == 0) grid.remove(col, row);
+                else overlaps--;
+            }
+        }
+
+        // Branch placement evaluates every option against the same baseline.
+        // The winning (side, offset) fully describes the change.
+        void place(int[][] lanes, int side, int offset) {
+            for (int lane = 0; lane < lanes.length; lane++) {
+                int row = side * (offset + lane + 1);
+                for (int id : lanes[lane]) base.values[id] = candidate.values[id] = row;
+            }
+            rebuild();
+        }
+
+        void commit() {
+            base.swap(candidate);
+            rebuild();
+        }
+
+        // After a swap the old base becomes scratch. In either case only
+        // touched entries can differ from the newly committed layout.
+        void rollback() {
+            if (size > radius / 4) {
+                candidate.copyFrom(base);
+            } else {
+                for (int i = 0; i < size; i++) {
+                    int id = changed[i];
+                    candidate.values[id] = base.values[id];
+                }
+            }
+            size = 0;
+        }
+
+        void begin() {
+            size = 0;
+            inRange = enabled;
+            if (++generation == 0) {
+                Arrays.fill(nodeStamp, 0);
+                Arrays.fill(edgeStamp, 0);
+                generation = 1;
+            }
+        }
+
+        void set(int[] path, int row) {
+            for (int id : path) set(id, row);
+        }
+
+        void set(int id, int row) {
+            if (candidate.values[id] == row) return;
+            if (nodeStamp[id] != generation) {
+                nodeStamp[id] = generation;
+                changed[size++] = id;
+            }
+            candidate.values[id] = row;
+            if (Math.abs(row) > window) inRange = false;
+        }
+
+        private void move(int[] before, int[] after) {
+            for (int i = 0; i < size; i++) occupy(changed[i], before[changed[i]], -1);
+            for (int i = 0; i < size; i++) occupy(changed[i], after[changed[i]], 1);
+        }
+
+        LayoutScore score(LayoutScore incumbent) {
+            s.trial = this;
+            try {
+                return evaluateTrial(incumbent);
+            } finally {
+                s.trial = null;
+            }
+        }
+
+        private LayoutScore evaluateTrial(LayoutScore incumbent) {
+            if (!inRange || size > radius / 4) return s.score(candidate, incumbent);
+            int[] old = base.values, rows = candidate.values;
+            int d = distance, len = length, in = inward, extent = span;
+            for (int i = 0; i < size; i++) {
+                int id = changed[i];
+                int next = Math.abs(rows[id]);
+                d += next - (old[id] == NONE ? 0 : Math.abs(old[id]));
+                extent = Math.max(extent, next);
+                for (int e : s.incident[id]) {
+                    if (edgeStamp[e] == generation) continue;
+                    edgeStamp[e] = generation;
+                    int a = s.from[e], b = s.to[e];
+                    if (old[a] != NONE && old[b] != NONE) {
+                        len -= Math.abs(old[a] - old[b]);
+                        in -= bend(e, old[a], old[b]);
+                    }
+                    if (rows[a] != NONE && rows[b] != NONE) {
+                        len += Math.abs(rows[a] - rows[b]);
+                        in += bend(e, rows[a], rows[b]);
+                    }
+                }
+            }
+            move(old, rows);
+            try {
+                while (extent > 0 && radii[extent] == 0) extent--;
+                var lower = new LayoutScore(0, 0, 0, extent, in, d, len);
+                if (incumbent != null && lower.compareTo(incumbent) >= 0) return lower;
+                if (overlaps > 0) return new LayoutScore(overlaps, 0, 0, 0, 0, 0, 0);
+                // A dense fallback may have left arbitrary activity flags.
+                for (int i = 0; i < rows.length; i++) s.routing.active[i] = rows[i] != NONE;
+                return s.route(grid, rows, incumbent, extent, in, d, len);
+            } finally {
+                move(rows, old);
+            }
+        }
+    }
+
+    /** Local to one fixed topology. Only row order matters for grid hits and strict crossings. */
+    static final class RouteCache {
+        private static final int CAPACITY = 32;
+        // Keys, masks, prefix counts and slot metadata together stay below 1 MiB.
+        private static final int MAX_NODES = 7000;
+        private final int[] key, keys, hashes = new int[CAPACITY];
+        private final long[] values = new long[CAPACITY];
+        private final int[] order = new int[CAPACITY];
+        private int count, hash;
+        private final int[] masks, prefix;
+
+        RouteCache(int size) {
+            key = new int[size];
+            keys = new int[size * CAPACITY];
+            masks = new int[size + 1];
+            prefix = new int[size + 1];
+        }
+
+        // Count distinct rows below each coordinate. Include zero even if it is unoccupied.
+        private void normalize(int[] rows) {
+            int offset = key.length * 16;
+            Arrays.fill(masks, 0);
+            masks[offset >>> 5] = 1 << offset;
+            for (int row : rows) {
+                if (row == RowAssignments.UNASSIGNED) continue;
+                if (row < -offset || row > offset) {
+                    normalizeWide(rows);
+                    return;
+                }
+                int bit = offset + row;
+                masks[bit >>> 5] |= 1 << bit;
+            }
+            int total = 0;
+            for (int word = 0; word < masks.length; word++) {
+                prefix[word] = total;
+                total += Integer.bitCount(masks[word]);
+            }
+            int zero = rank(offset);
+            for (int i = 0; i < rows.length; i++) {
+                int row = rows[i];
+                key[i] = row == RowAssignments.UNASSIGNED ? row : rank(offset + row) - zero;
+            }
+        }
+
+        private int rank(int bit) {
+            int word = bit >>> 5;
+            return prefix[word] + Integer.bitCount(masks[word] & ((1 << bit) - 1));
+        }
+
+        // Reuse prefix as sorting scratch for unusually large gaps.
+        private void normalizeWide(int[] rows) {
+            int n = 0;
+            prefix[n++] = 0;
+            for (int row : rows) if (row != RowAssignments.UNASSIGNED) prefix[n++] = row;
+            Arrays.sort(prefix, 0, n);
+            int unique = 1;
+            for (int i = 1; i < n; i++) {
+                if (prefix[i] != prefix[unique - 1]) prefix[unique++] = prefix[i];
+            }
+            int zero = Arrays.binarySearch(prefix, 0, unique, 0);
+            for (int i = 0; i < rows.length; i++) {
+                key[i] = rows[i] == RowAssignments.UNASSIGNED ? rows[i]
+                        : Arrays.binarySearch(prefix, 0, unique, rows[i]) - zero;
+            }
+        }
+
+        long lookup(int[] rows) {
+            normalize(rows);
+            hash = Arrays.hashCode(key);
+            for (int i = 0; i < count; i++) {
+                int slot = order[i];
+                if (hashes[slot] != hash) continue;
+                int start = slot * key.length;
+                if (!Arrays.equals(key, 0, key.length, keys, start, start + key.length)) continue;
+                promote(i, slot);
+                return values[slot];
+            }
+            return -1L;
+        }
+
+        // Called only after a miss followed by a complete evaluation.
+        void store(int hits, int crossings) {
+            int slot = count < CAPACITY ? count++ : order[CAPACITY - 1];
+            System.arraycopy(key, 0, keys, slot * key.length, key.length);
+            hashes[slot] = hash;
+            values[slot] = ((long) hits << 32) | (crossings & 0xffffffffL);
+            promote(count - 1, slot);
+        }
+
+        private void promote(int index, int slot) {
+            System.arraycopy(order, 0, order, 1, index);
+            order[0] = slot;
+        }
+    }
+
     /** Shared immutable topology and reusable geometry for one layout search. */
     private static final class ScoringContext {
+        private RouteCache cache;
+        private Trial trial;
         private final List<Long> ids;
         private final Map<Long, Integer> indices = new HashMap<>();
         private final int[] layers, from, to, parentCounts;
+        private final int[][] incident;
         private final long[] occupied;
+        private final QuestFlowchartRouting.Grid grid = new QuestFlowchartRouting.Grid();
+        private int maxColumn;
         private final QuestFlowchartRouting.Workspace routing;
 
         ScoringContext(List<Long> ids, Set<Edge> edges, Map<Long, Integer> layers) {
@@ -539,10 +1055,60 @@ public final class QuestFlowchartLayout {
                 parentCounts[to[index]]++;
                 index++;
             }
+            int[] degree = new int[ids.size()];
+            for (int e = 0; e < from.length; e++) {
+                degree[from[e]]++;
+                degree[to[e]]++;
+            }
+            incident = new int[ids.size()][];
+            for (int i = 0; i < degree.length; i++) incident[i] = new int[degree[i]];
+            for (int e = 0; e < from.length; e++) {
+                incident[from[e]][--degree[from[e]]] = e;
+                incident[to[e]][--degree[to[e]]] = e;
+            }
             routing = new QuestFlowchartRouting.Workspace(ids.size(), from, to);
+            routing.indexColumns(this.layers);
             for (index = 0; index < ids.size(); index++) {
+                maxColumn = Math.max(maxColumn, this.layers[index]);
                 routing.x[index] = this.layers[index] * COLUMN_STEP;
             }
+        }
+
+        void pixelRoutes(RowAssignments rows) {
+            Arrays.fill(routing.active, true);
+            for (int i = 0; i < ids.size(); i++) routing.y[i] = rows.values[i] * ROW_STEP;
+            routing.evaluate(Integer.MAX_VALUE);
+            routing.reduceOverlap();
+        }
+
+        int[] indexPath(List<Long> path) {
+            int[] result = new int[path.size()];
+            for (int i = 0; i < result.length; i++) result[i] = indices.get(path.get(i));
+            return result;
+        }
+
+        private LayoutScore route(QuestFlowchartRouting.Grid occupancy, int[] rows, LayoutScore incumbent,
+                int span, int inward, int distance, int length) {
+            int limit = incumbent == null || incumbent.overlaps() > 0 ? Integer.MAX_VALUE : incumbent.nodeHits();
+            if (rows.length <= RouteCache.MAX_NODES) {
+                if (cache == null) cache = new RouteCache(rows.length);
+                long cached = cache.lookup(rows);
+                if (cached != -1L) {
+                    int hits = (int) (cached >>> 32);
+                    if (hits > limit) return new LayoutScore(0, limit + 1, 0, span, inward, distance, length);
+                    return new LayoutScore(0, hits, (int) cached, span, inward, distance, length);
+                }
+            }
+            QuestFlowchartRouting.HitIndex reuse = null;
+            if (trial != null && trial.indexed && rows.length <= RouteCache.MAX_NODES
+                    && trial.index.prepare(trial.base.values, rows, trial.changed, trial.size)) {
+                reuse = trial.index;
+            }
+            if (!routing.evaluate(limit, occupancy, layers, rows, reuse)) {
+                return new LayoutScore(0, limit + 1, 0, span, inward, distance, length);
+            }
+            if (cache != null) cache.store(routing.nodeHits, routing.crossingCount);
+            return new LayoutScore(0, routing.nodeHits, routing.crossingCount, span, inward, distance, length);
         }
 
         LayoutScore score(RowAssignments assignment, LayoutScore incumbent) {
@@ -568,6 +1134,15 @@ public final class QuestFlowchartLayout {
             }
             var lowerBound = new LayoutScore(0, 0, 0, span, inward, distance, length);
             if (incumbent != null && lowerBound.compareTo(incumbent) >= 0) return lowerBound;
+            if (grid.reset(maxColumn, -span, span)) {
+                int overlaps = 0;
+                for (int i = 0; i < rows.length; i++) {
+                    if (routing.active[i] && grid.add(layers[i], rows[i])) overlaps++;
+                }
+                if (overlaps > 0) return new LayoutScore(overlaps, 0, 0, 0, 0, 0, 0);
+                return route(grid, rows, incumbent, span, inward, distance, length);
+            }
+            // Bound scratch memory on unusually large, sparse grids.
             Arrays.sort(occupied, 0, occupiedCount);
             int overlaps = 0;
             for (int index = 1; index < occupiedCount; index++) {
@@ -603,6 +1178,8 @@ public final class QuestFlowchartLayout {
 
     private record Edge(long fromQuestId, long toQuestId) {}
 
+    public record VerticalViewport(int origin, int contentHeight, double initialScroll) {}
+
     public record Graph(List<Node> nodes, List<PositionedEdge> edges, int width, int height,
                         Long anchorQuestId, Long verticalAnchorQuestId,
                         Map<PositionedEdge, List<QuestFlowchartRouting.Point>> routes) {
@@ -631,20 +1208,50 @@ public final class QuestFlowchartLayout {
         }
 
         public double initialScrollY() {
-            if (verticalAnchorQuestId == null) return clamp(height / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
-            Node anchor = node(verticalAnchorQuestId);
-            if (anchor == null) return 0;
-            return clamp(anchor.y() + NODE_HEIGHT / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
+            return verticalViewport().initialScroll();
+        }
+
+        public VerticalViewport verticalViewport() {
+            if (nodes.isEmpty()) return new VerticalViewport(0, VIEWPORT_HEIGHT, 0);
+
+            int top = Integer.MAX_VALUE;
+            int bottom = Integer.MIN_VALUE;
+            for (Node node : nodes) {
+                top = Math.min(top, node.y());
+                bottom = Math.max(bottom, node.bottom());
+            }
+            if (bottom - top <= VIEWPORT_HEIGHT) {
+                // Keep graph coordinates intact, even when centering requires a negative viewport origin.
+                int origin = Math.floorDiv(top + bottom - VIEWPORT_HEIGHT, 2);
+                return new VerticalViewport(origin, VIEWPORT_HEIGHT, origin);
+            }
+
+            int origin = top - MARGIN;
+            int contentHeight = bottom + MARGIN - origin;
+            int maxScroll = bottom + MARGIN - VIEWPORT_HEIGHT;
+            Long target = verticalAnchorQuestId;
+            if (target == null) {
+                double centered = clamp(height / 2d - VIEWPORT_HEIGHT / 2d, origin, maxScroll);
+                if (anchorQuestId == null) return new VerticalViewport(origin, contentHeight, centered);
+                // Keep the trunk centered unless filtering left the initial viewport empty.
+                int x = (int) Math.round(initialScrollX());
+                int y = (int) Math.round(centered);
+                for (Node n : nodes) {
+                    if (n.right() > x && n.x() < x + VIEWPORT_WIDTH
+                            && n.bottom() > y && n.y() < y + VIEWPORT_HEIGHT) {
+                        return new VerticalViewport(origin, contentHeight, centered);
+                    }
+                }
+                target = anchorQuestId;
+            }
+            Node anchor = node(target);
+            double scroll = anchor == null ? origin
+                    : clamp(anchor.y() + NODE_HEIGHT / 2d - VIEWPORT_HEIGHT / 2d, origin, maxScroll);
+            return new VerticalViewport(origin, contentHeight, scroll);
         }
 
         public int contentWidth() {
             return Math.max(VIEWPORT_WIDTH, nodes.stream().mapToInt(Node::right).max().orElse(0) + MARGIN);
-        }
-
-        /** Keep only the trailing space needed to center the trunk, rather than the entire symmetric canvas. */
-        public int contentHeight() {
-            int bottom = nodes.stream().mapToInt(Node::bottom).max().orElse(0) + MARGIN;
-            return Math.max(VIEWPORT_HEIGHT, Math.max(bottom, height / 2 + VIEWPORT_HEIGHT / 2));
         }
 
         private static double clamp(double value, double min, double max) {

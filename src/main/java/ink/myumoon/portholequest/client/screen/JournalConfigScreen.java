@@ -55,6 +55,8 @@ public final class JournalConfigScreen extends Screen {
         toggle(Config.SHOW_CHAPTER_PROGRESS);
         toggle(Config.SHOW_CHAPTER_DETAIL_PROGRESS);
         toggle(Config.FLOWCHART_ENABLED);
+        choice(Config.FLOWCHART_COMPUTE_TIMING, List.of(Config.FlowchartComputeTiming.values()),
+                timing -> Component.literal(timing.name()));
         choice(Config.QUEST_DETAIL_HEADER_LAYOUT, List.of(Config.DetailHeaderLayout.values()),
                 Config.DetailHeaderLayout::getTranslatedName);
         choice(Config.CHAPTER_DETAIL_HEADER_LAYOUT, List.of(Config.DetailHeaderLayout.values()),

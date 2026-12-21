@@ -148,6 +148,7 @@ def compileChecks = tasks.register('compileChecks', JavaCompile) {
         ChapterEntryOrder: 'model',
         QuestDescriptionSnapshot: 'model',
         DetailSelection: 'model',
+        ListWindow: 'model',
         ChapterGroupTabs: 'model',
         ScreenStateHistory: 'client.screen',
         ScreenRefreshGuard: 'client.screen',
