@@ -13,6 +13,7 @@ import java.util.Map;
 public final class QuestFlowchartSimulatorCheck {
     public static void main(String[] args) {
         checkGameReplay();
+        checkSuccessiveForks();
         checkRoutePlanning();
         for (var scenario : QuestFlowchartSimulator.scenarios()) {
             var first = QuestFlowchartSimulator.layout(scenario.get("source"));
@@ -197,12 +198,47 @@ public final class QuestFlowchartSimulatorCheck {
         try {
             String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                     .digest(geometry.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            require(digest.equals("90d34766d9afe26a58d573aaaeba23de1079f0b8c796a58d2b6c4dd700827cd2"),
+            require(digest.equals("7e02cc52e38c2fc83ad48eec25c3bb727b14b4f12a597a8e29e41c3320e62773"),
                     "random-40 keeps its 28px node coordinates and route points: " + digest);
         } catch (java.security.NoSuchAlgorithmException exception) {
             throw new AssertionError(exception);
         }
         System.out.println("random-40 geometry replay PASS");
+    }
+
+    // Fishing chapter exported by the game. Two successive forks meet at Cook the Catch.
+    private static void checkSuccessiveForks() {
+        var replay = QuestFlowchartSimulator.layout("""
+                Q3000000000000059
+                Q300000000000005a
+                Q300000000000005b
+                Q300000000000005c
+                Q300000000000005d
+                Q300000000000005e
+                Q300000000000005f
+                Q3000000000000060
+                Q3000000000000059 -> Q300000000000005a
+                Q3000000000000059 -> Q300000000000005b
+                Q300000000000005a -> Q300000000000005c
+                Q300000000000005b -> Q300000000000005c
+                Q300000000000005c -> Q300000000000005d
+                Q300000000000005c -> Q300000000000005e
+                Q300000000000005d -> Q300000000000005f
+                Q300000000000005e -> Q300000000000005f
+                Q300000000000005f -> Q3000000000000060
+                focus: Q3000000000000059
+                """);
+        var rows = new java.util.HashMap<Object, Object>();
+        for (Object value : (List<?>) replay.get("nodes")) {
+            var node = (Map<?, ?>) value;
+            rows.put(node.get("id"), node.get("row"));
+        }
+        require(rows.size() == 8 && Integer.valueOf(-1).equals(rows.get("Q300000000000005b"))
+                        && Integer.valueOf(1).equals(rows.get("Q300000000000005e"))
+                        && java.util.Collections.frequency(rows.values(), 0) == 6,
+                "Salmon Run and A Fisher's Meal use opposite sides of the six-node trunk");
+        require(((List<?>) replay.get("edges")).size() == 9 && ((List<?>) replay.get("issues")).isEmpty(),
+                "All nine dependencies route without sharing the vertical port");
     }
 
     private static void checkRoutePlanning() {

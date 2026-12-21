@@ -1,0 +1,41 @@
+body {
+    background-color: #202124; color: #f4f5f7; font-family: unset;
+    font-size: 20px; user-select: none; overflow: hidden;
+}
+.t01-ore-theme .button, #rows, #side, #mode, #message, #chapter { font-family: unset; font-size: 20px; }
+#top, #foot {
+    position: absolute; left: 0; width: 100%; height: 68px; background-color: #313235;
+}
+#top { top: 0; border-bottom: 3px solid #151619; }
+#title { text-align: center; font-family: PortholeTen; font-size: 28px; line-height: 62px; }
+#top #back { position: absolute; left: 16px; top: 12px; width: 50px; height: 42px; z-index: 2; }
+#side, #rows { position: absolute; overflow-y: auto; overflow-x: hidden; bottom: 84px; }
+#side { top: 70px; left: 0; width: 27%; background-color: #292a2d; padding: 12px; }
+.group, .choice-entry, .task, #chapter, #message {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.group { color: #b7bac0; padding: 14px 10px 8px; font-size: 14px; }
+.choice-entry {
+    background-color: #414347; padding: 12px; margin-bottom: 4px;
+    border-left: 4px solid #525458; cursor: pointer;
+}
+.choice-entry:hover, .task:hover { background-color: #53565a; }
+.choice-entry.current { background-color: #356e25; border-left: 4px solid #a0e080; }
+#chapter { position: absolute; left: 29%; top: 91px; width: 47%; font-size: 20px; }
+#mode { position: absolute; right: 3%; top: 94px; color: #a8db89; }
+#rows { left: 29%; width: 69%; top: 134px; }
+.task {
+    height: 52px; line-height: 50px; background-color: #383a3e;
+    border-bottom: 3px solid #202124; padding-left: 88px; cursor: grab;
+}
+.task-name { position: absolute; top: 14px; left: 88px; right: 10px; font-size: 20px; line-height: 22px; white-space: nowrap; overflow: hidden; }
+.grip { position: absolute; top: 13px; line-height: 22px; left: 15px; color: #c7c9cc; font-size: 20px; }
+.task { position: relative; }
+.task.dragging { opacity: 0.35; }
+#foot { bottom: 0; border-top: 3px solid #151619; }
+#foot .button { position: absolute; top: 10px; height: 42px; }
+#auto { left: 2%; width: 22%; }
+#cancel { right: 19%; width: 16%; }
+#save { right: 2%; width: 16%; }
+#message { position: absolute; left: 26%; width: 38%; top: 22px; color: #d1d3d6; font-size: 14px; }
+#line { display: none; position: absolute; z-index: 20; pointer-events: none; background-color: #a0e080; height: 4px; }

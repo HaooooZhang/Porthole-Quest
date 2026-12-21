@@ -32,6 +32,7 @@ public final class QuestFlowchartRouting {
             workspace.active[index] = true;
         }
         if (!workspace.evaluate(maxNodeHits)) return null;
+        workspace.reduceOverlap();
         var result = new LinkedHashMap<QuestFlowchartLayout.PositionedEdge, List<Point>>();
         for (int index = 0; index < edges.size(); index++) result.put(edges.get(index), workspace.points(index));
         return java.util.Collections.unmodifiableMap(result);
@@ -458,6 +459,53 @@ public final class QuestFlowchartRouting {
                         && verticalMin[route] < y[node] + QuestFlowchartLayout.NODE_HEIGHT) count++;
             }
             return count;
+        }
+
+        long sharedLength() {
+            long sum = 0;
+            for (int a = 0; a < selected.length; a++) {
+                for (int b = 0; b < a; b++) sum += overlap(selected[a], selected[b]);
+            }
+            return sum;
+        }
+
+        boolean sharesVerticalPort(int incoming, int outgoing) {
+            int a = selected[incoming], b = selected[outgoing];
+            int end = a * 6 + (sizes[a] - 1) * 2, start = b * 6;
+            return coordinates[end] == coordinates[end - 2] && coordinates[start] == coordinates[start + 2]
+                    && coordinates[end] == coordinates[start] && coordinates[end + 1] == coordinates[start + 1];
+        }
+
+        // Final pixel routes only. Each flip strictly reduces pairwise shared length
+        // while preserving both node hits and strict crossings with the rest of the graph.
+        void reduceOverlap() {
+            for (int edge = 0; edge < selected.length; edge++) {
+                int current = selected[edge], alternate = current ^ 1;
+                if (!diagonal[edge] || hitCounts[current] != hitCounts[alternate]) continue;
+                long saved = 0;
+                for (int other : selected) {
+                    if (other != current) saved += overlap(current, other) - overlap(alternate, other);
+                }
+                if (saved <= 0) continue;
+                int delta = 0;
+                for (int other : selected) {
+                    if (other != current) delta += crosses(alternate, other) - crosses(current, other);
+                }
+                if (delta == 0) selected[edge] = alternate;
+            }
+        }
+
+        private int overlap(int a, int b) {
+            int length = 0;
+            if (horizontal[a] && horizontal[b] && horizontalY[a] == horizontalY[b]) {
+                length += Math.max(0, Math.min(horizontalMax[a], horizontalMax[b])
+                        - Math.max(horizontalMin[a], horizontalMin[b]));
+            }
+            if (vertical[a] && vertical[b] && verticalX[a] == verticalX[b]) {
+                length += Math.max(0, Math.min(verticalMax[a], verticalMax[b])
+                        - Math.max(verticalMin[a], verticalMin[b]));
+            }
+            return length;
         }
 
         private int crosses(int a, int b) {

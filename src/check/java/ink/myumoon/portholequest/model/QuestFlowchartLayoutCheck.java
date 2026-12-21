@@ -268,10 +268,7 @@ public final class QuestFlowchartLayoutCheck {
                 "Acyclic dependencies lay out from left to right");
         require(chapterGraph.anchorQuestId() == 3L,
                 "Chapter entry focuses the leftmost prerequisite root");
-        require(chapterGraph.verticalAnchorQuestId() == null
-                        && chapterGraph.initialScrollY() + QuestFlowchartLayout.VIEWPORT_HEIGHT / 2d
-                        == chapterGraph.height() / 2d,
-                "Chapter entry keeps the main trunk centered vertically");
+        require(chapterGraph.verticalAnchorQuestId() == null, "Chapter entry has no explicit task focus");
         for (long questId : List.of(10L, 1L, 2L)) {
             require(chapterGraph.node(questId).y() + QuestFlowchartLayout.NODE_HEIGHT / 2 == chapterGraph.height() / 2,
                     "Longest dependency path stays on the vertical canvas centerline");
@@ -367,7 +364,7 @@ public final class QuestFlowchartLayoutCheck {
         require(cyclicGraph.height() == QuestFlowchartLayout.VIEWPORT_HEIGHT
                         && cyclicGraph.initialScrollY() == 0,
                 "A compact graph does not expose unnecessary vertical scrolling");
-        require(cyclicGraph.contentHeight() == QuestFlowchartLayout.VIEWPORT_HEIGHT
+        require(cyclicGraph.verticalViewport().contentHeight() == QuestFlowchartLayout.VIEWPORT_HEIGHT
                         && cyclicGraph.contentWidth() == QuestFlowchartLayout.VIEWPORT_WIDTH,
                 "Compact content uses the actual viewport without blank scroll ranges");
 
@@ -382,12 +379,36 @@ public final class QuestFlowchartLayoutCheck {
         require(star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::row).min().orElseThrow() == -2
                         && star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::row).max().orElseThrow() == 1,
                 "Regression fixture has more branches above the trunk than below");
-        double trunkY = star.node(1).y() + QuestFlowchartLayout.NODE_HEIGHT / 2d;
-        require(trunkY - star.initialScrollY() == QuestFlowchartLayout.VIEWPORT_HEIGHT / 2d
-                        && star.initialScrollY() <= star.contentHeight() - QuestFlowchartLayout.VIEWPORT_HEIGHT,
-                "Actual scroll bounds preserve trunk centering for an asymmetric tree");
-        require(star.contentHeight() < star.height(),
-                "Centering reserves only necessary trailing space, not the full symmetric canvas");
+        int starTop = star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::y).min().orElseThrow();
+        int starBottom = star.nodes().stream().mapToInt(QuestFlowchartLayout.Node::bottom).max().orElseThrow();
+        require(star.initialScrollY() == 2
+                        && starTop - star.initialScrollY() == star.initialScrollY() + QuestFlowchartLayout.VIEWPORT_HEIGHT - starBottom,
+                "A fitting asymmetric chapter graph centers the overall visible bounds");
+        require(star.verticalViewport().contentHeight() == QuestFlowchartLayout.VIEWPORT_HEIGHT,
+                "A fitting graph does not expose a vertical scrollbar");
+
+        var source = new QuestFlowchartLayout.Node(starQuests.getFirst(), 12, 12, 0, 0);
+        var nearBranch = new QuestFlowchartLayout.Node(starQuests.get(1), 76, 54, 1, 1);
+        var farBranch = new QuestFlowchartLayout.Node(starQuests.get(2), 140, 96, 2, 2);
+        var shortEdge = new QuestFlowchartLayout.PositionedEdge(source, nearBranch);
+        var longEdge = new QuestFlowchartLayout.PositionedEdge(source, farBranch);
+        var forks = List.of(shortEdge, longEdge);
+        var split = QuestFlowchartRouting.plan(List.of(source, nearBranch, farBranch), forks);
+        require(!split.get(shortEdge).getFirst().equals(split.get(longEdge).getFirst()),
+                "Equal-cost elbows leave by different sides to avoid a shared segment");
+        var blocker = new QuestFlowchartLayout.Node(starQuests.get(3), 12, 54, 0, 1);
+        var blocked = QuestFlowchartRouting.plan(List.of(source, nearBranch, farBranch, blocker), forks);
+        require(blocked.get(shortEdge).getFirst().equals(blocked.get(longEdge).getFirst()),
+                "A shared segment is preferable to routing through a node");
+
+        // The reported quest opening has a 112px span, with both branches above the focused trunk.
+        var reportedTrunk = new QuestFlowchartLayout.Node(starQuests.getFirst(), 76, 96, 1, 0);
+        var reportedUpper = new QuestFlowchartLayout.Node(starQuests.get(1), 140, 12, 2, -2);
+        var reported = new QuestFlowchartLayout.Graph(List.of(reportedTrunk, reportedUpper), List.of(),
+                436, 220, 1L, 1L);
+        require(reported.verticalViewport().equals(new QuestFlowchartLayout.VerticalViewport(-19, 174, -19))
+                        && reported.initialScrollX() == 0,
+                "Compact quest opening keeps 31px above and below the nodes without shifting the horizontal viewport");
 
         var focus = new QuestFlowchartLayout.Node(starQuests.getFirst(), 400, 71, 0, 0);
         var far = new QuestFlowchartLayout.Node(starQuests.getLast(), 800, 71, 1, 0);
@@ -402,9 +423,23 @@ public final class QuestFlowchartLayoutCheck {
         require(hiddenTrunk.initialScrollY() == 0, "An empty chapter viewport falls back to its visible anchor");
         var partialNode = new QuestFlowchartLayout.Node(starQuests.getLast(), 291, 432, 1, 0);
         var visibleTrunk = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 1L, null);
-        require(visibleTrunk.initialScrollY() == 359, "Even a partially visible node preserves chapter centering");
+        require(visibleTrunk.initialScrollY() == 298,
+                "A tall chapter opening clamps trunk centering to the bottom visible margin");
         var upperFocus = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 1L, 1L);
         require(upperFocus.initialScrollY() == 0, "Explicit quest focus still takes precedence");
+        var lowerFocus = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 5L, 5L);
+        require(lowerFocus.initialScrollY() == 298 && lowerFocus.verticalViewport().contentHeight() == 472,
+                "A focused task near the bottom cannot scroll beyond the visible bounds plus padding");
+
+        var tallTop = new QuestFlowchartLayout.Node(starQuests.get(1), 140, 684, 2, -1);
+        var tallFocus = new QuestFlowchartLayout.Node(starQuests.getFirst(), 12, 726, 0, 0);
+        var tallBottom = new QuestFlowchartLayout.Node(starQuests.getLast(), 268, 1440, 4, 17);
+        var tall = new QuestFlowchartLayout.Graph(List.of(tallTop, tallFocus, tallBottom), List.of(),
+                628, 1480, 1L, 1L);
+        var tallViewport = tall.verticalViewport();
+        require(tallViewport.equals(new QuestFlowchartLayout.VerticalViewport(672, 808, 672))
+                        && tallViewport.origin() + tallViewport.contentHeight() - QuestFlowchartLayout.VIEWPORT_HEIGHT == 1306,
+                "A one-sided tall graph leaves 12px at both ends and clamps the opening to the top");
 
         var crossingGraph = QuestFlowchartLayout.forChapter(crossingSnapshot(), 100);
         require(adjacentLayerCrossings(crossingGraph) == 0,

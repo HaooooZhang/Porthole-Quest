@@ -1,5 +1,7 @@
 package ink.myumoon.portholequest;
 
+import ink.myumoon.portholequest.order.OrderServer;
+import net.neoforged.neoforge.common.NeoForge;
 import com.mojang.logging.LogUtils;
 import ink.myumoon.portholequest.registry.PQItems;
 import ink.myumoon.portholequest.registry.PQRegistries;
@@ -17,6 +19,10 @@ public final class PortholeQuest {
 
     public PortholeQuest(IEventBus modEventBus, ModContainer modContainer) {
         PQRegistries.register(modEventBus);
+        modEventBus.addListener(OrderServer::register);
+        NeoForge.EVENT_BUS.addListener(OrderServer::start);
+        NeoForge.EVENT_BUS.addListener(OrderServer::login);
+        NeoForge.EVENT_BUS.addListener(OrderServer::logout);
 
         modEventBus.addListener(this::buildCreativeTabContent);
 

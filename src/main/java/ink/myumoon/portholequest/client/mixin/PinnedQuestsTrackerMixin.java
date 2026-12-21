@@ -8,6 +8,7 @@ import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import dev.ftb.mods.ftblibrary.icon.Color4I;
+import dev.ftb.mods.ftblibrary.icon.Icon;
 import dev.ftb.mods.ftblibrary.util.PanelPositioning;
 import dev.ftb.mods.ftbquests.client.FTBQuestsClientConfig;
 import dev.ftb.mods.ftbquests.client.PinnedQuestsTracker;
@@ -35,11 +36,13 @@ import java.util.Set;
 
 @Mixin(value = PinnedQuestsTracker.class, remap = false)
 public abstract class PinnedQuestsTrackerMixin {
+    @Unique private static final int portholequest$rowInset = 4;
     @Unique private final Set<FormattedCharSequence> portholequest$questStarts =
             Collections.newSetFromMap(new IdentityHashMap<>());
     @Unique private final Map<FormattedCharSequence, ConditionBranch> portholequest$branches = new IdentityHashMap<>();
     @Unique private final Map<FormattedCharSequence, FormattedCharSequence> portholequest$styledRows = new IdentityHashMap<>();
     @Unique private List<FormattedCharSequence> portholequest$lastCondition = List.of();
+    @Unique private boolean portholequest$styleHud;
 
     @Inject(method = "rebuildPinnedText", at = @At("HEAD"))
     private void portholequest$beginRows(List<Quest> quests, Minecraft minecraft, TeamData data, CallbackInfo callback) {
@@ -121,48 +124,66 @@ public abstract class PinnedQuestsTrackerMixin {
     }
 
     @WrapOperation(method = "render", at = @At(value = "INVOKE",
+            target = "Ldev/ftb/mods/ftbquests/client/PinnedQuestsTracker;drawContent(Lnet/minecraft/client/Minecraft;Lnet/minecraft/client/gui/GuiGraphics;I)V"))
+    private void portholequest$drawHud(PinnedQuestsTracker tracker, Minecraft minecraft, GuiGraphics graphics,
+                                       int hoveredRow, Operation<Void> original,
+                                       @Share("portholequest$panelReady") LocalBooleanRef panelReady) {
+        // FTBQ's draggable quest-screen widget calls drawContent directly.
+        portholequest$styleHud = panelReady.get();
+        try {
+            original.call(tracker, minecraft, graphics, hoveredRow);
+        } finally {
+            portholequest$styleHud = false;
+        }
+    }
+
+    @WrapOperation(method = "drawContent", at = @At(value = "INVOKE",
             target = "Ldev/ftb/mods/ftblibrary/ui/GuiHelper;drawHollowRect(Lnet/minecraft/client/gui/GuiGraphics;IIIILdev/ftb/mods/ftblibrary/icon/Color4I;Z)V"))
     private void portholequest$drawPanel(GuiGraphics graphics, int x, int y, int width, int height,
                                         Color4I color, boolean mode, Operation<Void> original,
-                                        @Share("portholequest$panelReady") LocalBooleanRef panelReady,
                                         @Share("portholequest$panelWidth") LocalIntRef panelWidth,
-                                        @Share("portholequest$panelHeight") LocalIntRef panelHeight,
-                                        @Share("portholequest$panelDrawn") LocalBooleanRef panelDrawn) {
+                                        @Share("portholequest$panelHeight") LocalIntRef panelHeight) {
         panelWidth.set(width + PinnedQuestHud.ICON_GUTTER);
         panelHeight.set(height);
-        panelDrawn.set(panelReady.get());
-        if (!panelDrawn.get()) original.call(graphics, x, y, width, height, color, mode);
+        if (!portholequest$styleHud) original.call(graphics, x, y, width, height, color, mode);
     }
 
-    @WrapOperation(method = "render", at = @At(value = "INVOKE",
+    @WrapOperation(method = "drawContent", at = @At(value = "INVOKE",
             target = "Ldev/ftb/mods/ftblibrary/icon/Color4I;draw(Lnet/minecraft/client/gui/GuiGraphics;IIII)V"))
     private void portholequest$drawNativeBackground(Color4I color, GuiGraphics graphics,
-                                                    int x, int y, int width, int height, Operation<Void> original,
-                                                    @Share("portholequest$panelDrawn") LocalBooleanRef panelDrawn) {
-        if (!panelDrawn.get()) original.call(color, graphics, x, y, width, height);
+                                                    int x, int y, int width, int height, Operation<Void> original) {
+        if (!portholequest$styleHud) original.call(color, graphics, x, y, width, height);
     }
 
-    @WrapOperation(method = "render", at = @At(value = "INVOKE",
+    @WrapOperation(method = "drawContent", at = @At(value = "INVOKE",
+            target = "Ldev/ftb/mods/ftblibrary/icon/Icon;draw(Lnet/minecraft/client/gui/GuiGraphics;IIII)V"))
+    private void portholequest$drawNativeIcon(Icon icon, GuiGraphics graphics,
+                                              int x, int y, int width, int height, Operation<Void> original) {
+        if (!portholequest$styleHud) original.call(icon, graphics, x, y, width, height);
+    }
+
+    @WrapOperation(method = "drawContent", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/GuiGraphics;drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)I"))
     private int portholequest$drawTitle(GuiGraphics graphics, Font font, Component title, int x, int y,
             int color, Operation<Integer> original, @Share("portholequest$panelWidth") LocalIntRef panelWidth,
-            @Share("portholequest$panelHeight") LocalIntRef panelHeight,
-            @Share("portholequest$panelDrawn") LocalBooleanRef panelDrawn) {
-        if (!panelDrawn.get()) return original.call(graphics, font, title, x, y, color);
+            @Share("portholequest$panelHeight") LocalIntRef panelHeight) {
+        if (!portholequest$styleHud) return original.call(graphics, font, title, x, y, color);
         int titleWidth = font.width(title);
         int alignedX = PinnedQuestHud.alignedX(panelWidth.get(), titleWidth, FTBQuestsClientConfig.PINNED_QUESTS_POS.get());
         PinnedQuestHud.drawArtwork(graphics, alignedX, titleWidth, panelWidth.get(), panelHeight.get());
         return original.call(graphics, font, title, alignedX, y, 0xFFFFFFFF);
     }
 
-    @WrapOperation(method = "render", at = @At(value = "INVOKE",
+    @WrapOperation(method = "drawContent", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/GuiGraphics;drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/util/FormattedCharSequence;III)I"))
     private int portholequest$drawRow(GuiGraphics graphics, Font font, FormattedCharSequence text, int x, int y,
-            int color, Operation<Integer> original, @Share("portholequest$panelDrawn") LocalBooleanRef panelDrawn) {
-        if (!panelDrawn.get()) return original.call(graphics, font, text, x, y, color);
+            int color, Operation<Integer> original) {
+        if (!portholequest$styleHud) return original.call(graphics, font, text, x, y, color);
         ConditionBranch branch = portholequest$branches.get(text);
-        PinnedQuestHud.drawRowMarker(graphics, x, y, portholequest$questStarts.contains(text), branch, font.lineHeight);
-        int textX = x + PinnedQuestHud.ICON_GUTTER + (branch == null ? 0 : PinnedQuestHud.CONDITION_INDENT);
+        PinnedQuestHud.drawRowMarker(graphics, portholequest$rowInset, y,
+                portholequest$questStarts.contains(text), branch, font.lineHeight);
+        int textX = portholequest$rowInset + PinnedQuestHud.ICON_GUTTER
+                + (branch == null ? 0 : PinnedQuestHud.CONDITION_INDENT);
         return original.call(graphics, font, portholequest$styledRows.getOrDefault(text, text), textX, y, color);
     }
 }

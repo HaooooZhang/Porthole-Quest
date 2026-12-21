@@ -89,7 +89,7 @@ config="portholequest.mixins.json"
 [[dependencies.${mod_id}]]
     modId="ftbquests"
     type="required"
-    versionRange="[2101.1.27,)"
+    versionRange="[2101.1.42,)"
     ordering="AFTER"
     side="BOTH"
 

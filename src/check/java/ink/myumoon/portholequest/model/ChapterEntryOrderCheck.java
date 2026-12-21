@@ -52,6 +52,20 @@ public final class ChapterEntryOrderCheck {
             detached.clear();
             throw new AssertionError("Mutable output");
         } catch (UnsupportedOperationException expected) { }
+        var auto = List.of(1L, 2L, 3L, 4L);
+        if (!ChapterEntryOrder.resolve(auto, null).equals(auto)
+                || !ChapterEntryOrder.resolve(auto, List.of()).equals(auto)
+                || !ChapterEntryOrder.resolve(List.of(), auto).isEmpty()
+                || !ChapterEntryOrder.resolve(List.of(1L), List.of(2L)).equals(List.of(1L)))
+            throw new AssertionError("Default order");
+        var override = List.of(3L, 99L, 1L, 3L, 2L);
+        if (!ChapterEntryOrder.resolve(auto, override).equals(List.of(3L, 1L, 2L, 4L))
+                || !ChapterEntryOrder.resolve(List.of(2L, 3L, 4L), override).equals(List.of(3L, 2L, 4L)))
+            throw new AssertionError("Manual order, hidden/removed IDs and new entries");
+        var sameTarget = List.of(quest(1), new ChapterEntryOrder.Definition(9, 1, List.of()),
+                new ChapterEntryOrder.Definition(10, 1, List.of()));
+        if (!ChapterEntryOrder.resolve(ids(ChapterEntryOrder.sort(sameTarget)), List.of(10L, 1L, 9L))
+                .equals(List.of(10L, 1L, 9L))) throw new AssertionError("Link identity");
         // Long reversed chains must not recurse or overflow the stack.
         var chain = new ArrayList<ChapterEntryOrder.Definition>();
         for (long id = 10000; id > 0; id--) chain.add(id == 1 ? quest(id) : quest(id, id - 1));

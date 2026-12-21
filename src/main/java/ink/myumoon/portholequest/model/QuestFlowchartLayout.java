@@ -14,7 +14,7 @@ import java.util.Set;
 
 /** Finite, stable left-to-right layout for the read-only quest dependency preview. */
 public final class QuestFlowchartLayout {
-    public static final String REVISION = "r33-lane-packing-5";
+    public static final String REVISION = "r34-branch-ports";
     public static final int VIEWPORT_WIDTH = 292;
     public static final int VIEWPORT_HEIGHT = 174;
     public static final int NODE_WIDTH = 28;
@@ -325,7 +325,9 @@ public final class QuestFlowchartLayout {
         var scoring = new ScoringContext(ids, edges, layers);
         var rows = placeBranches(branches, incoming, outgoing, trunk, scoring);
         var currentScore = scoring.score(rows, null);
-        if (currentScore.nodeHits() == 0 && currentScore.crossings() == 0) return rows.toMap();
+        if (currentScore.nodeHits() == 0 && currentScore.crossings() == 0) {
+            return separateBranches(branches, rows, scoring);
+        }
         // Two alternative insertion orders handle branches trapped on the wrong
         // sides. Ordinary trees take the first pass; this search stays bounded.
         var largestFirst = new ArrayList<>(branches);
@@ -338,6 +340,54 @@ public final class QuestFlowchartLayout {
             if (candidateScore.compareTo(currentScore) < 0) {
                 rows = candidate;
                 currentScore = candidateScore;
+            }
+        }
+        return separateBranches(branches, rows, scoring);
+    }
+
+    // Only reconsider outgoing branches at a trunk merge. Mirroring preserves
+    // the trunk, the canvas extent and all relative distances within the branch.
+    private static Map<Long, Integer> separateBranches(List<List<List<Long>>> branches,
+            RowAssignments rows, ScoringContext s) {
+        var routes = s.routing;
+        boolean ready = false;
+        int attempts = 0;
+        for (var branch : branches) {
+            if (attempts >= 8) break;
+            boolean conflict = false;
+            search:
+            for (var path : branch) for (long id : path) {
+                int child = s.indices.get(id);
+                for (int out : s.incident[child]) {
+                    int joint = s.from[out];
+                    if (s.to[out] != child || rows.values[joint] != 0) continue;
+                    for (int in : s.incident[joint]) {
+                        if (s.to[in] != joint || Integer.signum(rows.values[s.from[in]])
+                                != Integer.signum(rows.values[child])) continue;
+                        if (!ready) {
+                            s.pixelRoutes(rows);
+                            ready = true;
+                        }
+                        if (routes.sharesVerticalPort(in, out)) {
+                            conflict = true;
+                            break search;
+                        }
+                    }
+                }
+            }
+            if (!conflict) continue;
+            attempts++;
+            var trial = new RowAssignments(s);
+            trial.copyFrom(rows);
+            for (var path : branch) for (long id : path) trial.values[s.indices.get(id)] *= -1;
+            int hits = routes.nodeHits, crossings = routes.crossingCount;
+            long shared = routes.sharedLength();
+            ready = false;
+            if (s.score(trial, null).overlaps() != 0) continue;
+            s.pixelRoutes(trial);
+            if (routes.nodeHits <= hits && routes.crossingCount <= crossings && routes.sharedLength() < shared) {
+                rows = trial;
+                ready = true;
             }
         }
         return rows.toMap();
@@ -1021,6 +1071,13 @@ public final class QuestFlowchartLayout {
             }
         }
 
+        void pixelRoutes(RowAssignments rows) {
+            Arrays.fill(routing.active, true);
+            for (int i = 0; i < ids.size(); i++) routing.y[i] = rows.values[i] * ROW_STEP;
+            routing.evaluate(Integer.MAX_VALUE);
+            routing.reduceOverlap();
+        }
+
         int[] indexPath(List<Long> path) {
             int[] result = new int[path.size()];
             for (int i = 0; i < result.length; i++) result[i] = indices.get(path.get(i));
@@ -1118,6 +1175,8 @@ public final class QuestFlowchartLayout {
 
     private record Edge(long fromQuestId, long toQuestId) {}
 
+    public record VerticalViewport(int origin, int contentHeight, double initialScroll) {}
+
     public record Graph(List<Node> nodes, List<PositionedEdge> edges, int width, int height,
                         Long anchorQuestId, Long verticalAnchorQuestId,
                         Map<PositionedEdge, List<QuestFlowchartRouting.Point>> routes) {
@@ -1146,32 +1205,50 @@ public final class QuestFlowchartLayout {
         }
 
         public double initialScrollY() {
+            return verticalViewport().initialScroll();
+        }
+
+        public VerticalViewport verticalViewport() {
+            if (nodes.isEmpty()) return new VerticalViewport(0, VIEWPORT_HEIGHT, 0);
+
+            int top = Integer.MAX_VALUE;
+            int bottom = Integer.MIN_VALUE;
+            for (Node node : nodes) {
+                top = Math.min(top, node.y());
+                bottom = Math.max(bottom, node.bottom());
+            }
+            if (bottom - top <= VIEWPORT_HEIGHT) {
+                // Keep graph coordinates intact, even when centering requires a negative viewport origin.
+                int origin = Math.floorDiv(top + bottom - VIEWPORT_HEIGHT, 2);
+                return new VerticalViewport(origin, VIEWPORT_HEIGHT, origin);
+            }
+
+            int origin = top - MARGIN;
+            int contentHeight = bottom + MARGIN - origin;
+            int maxScroll = bottom + MARGIN - VIEWPORT_HEIGHT;
             Long target = verticalAnchorQuestId;
             if (target == null) {
-                double centered = clamp(height / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
-                if (anchorQuestId == null) return centered;
+                double centered = clamp(height / 2d - VIEWPORT_HEIGHT / 2d, origin, maxScroll);
+                if (anchorQuestId == null) return new VerticalViewport(origin, contentHeight, centered);
                 // Keep the trunk centered unless filtering left the initial viewport empty.
                 int x = (int) Math.round(initialScrollX());
                 int y = (int) Math.round(centered);
                 for (Node n : nodes) {
                     if (n.right() > x && n.x() < x + VIEWPORT_WIDTH
-                            && n.bottom() > y && n.y() < y + VIEWPORT_HEIGHT) return centered;
+                            && n.bottom() > y && n.y() < y + VIEWPORT_HEIGHT) {
+                        return new VerticalViewport(origin, contentHeight, centered);
+                    }
                 }
                 target = anchorQuestId;
             }
             Node anchor = node(target);
-            if (anchor == null) return 0;
-            return clamp(anchor.y() + NODE_HEIGHT / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
+            double scroll = anchor == null ? origin
+                    : clamp(anchor.y() + NODE_HEIGHT / 2d - VIEWPORT_HEIGHT / 2d, origin, maxScroll);
+            return new VerticalViewport(origin, contentHeight, scroll);
         }
 
         public int contentWidth() {
             return Math.max(VIEWPORT_WIDTH, nodes.stream().mapToInt(Node::right).max().orElse(0) + MARGIN);
-        }
-
-        /** Keep only the trailing space needed to center the trunk, rather than the entire symmetric canvas. */
-        public int contentHeight() {
-            int bottom = nodes.stream().mapToInt(Node::bottom).max().orElse(0) + MARGIN;
-            return Math.max(VIEWPORT_HEIGHT, Math.max(bottom, height / 2 + VIEWPORT_HEIGHT / 2));
         }
 
         private static double clamp(double value, double min, double max) {

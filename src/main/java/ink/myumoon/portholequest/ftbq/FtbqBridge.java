@@ -1,5 +1,8 @@
 package ink.myumoon.portholequest.ftbq;
 
+import dev.ftb.mods.ftblibrary.icon.Icon;
+import dev.ftb.mods.ftblibrary.util.client.ClientTextComponentUtils;
+import dev.ftb.mods.ftblibrary.util.client.ImageComponent;
 import dev.ftb.mods.ftbquests.client.ClientQuestFile;
 import dev.ftb.mods.ftbquests.quest.Chapter;
 import dev.ftb.mods.ftbquests.quest.Quest;
@@ -11,9 +14,13 @@ import dev.ftb.mods.ftbquests.quest.task.ObservationTask;
 import dev.ftb.mods.ftbquests.quest.reward.Reward;
 import dev.ftb.mods.ftbquests.quest.reward.RewardAutoClaim;
 import dev.ftb.mods.ftbquests.quest.reward.RewardClaimType;
-import dev.ftb.mods.ftblibrary.util.client.ImageComponent;
-import dev.ftb.mods.ftblibrary.util.client.ClientTextComponentUtils;
+import dev.ftb.mods.ftbquests.util.component.FluidContentLine;
+import dev.ftb.mods.ftbquests.util.component.ImageContentLine;
+import dev.ftb.mods.ftbquests.util.component.ItemContentLine;
+import dev.ftb.mods.ftbquests.util.component.PageBreakContentLine;
+import dev.ftb.mods.ftbquests.util.component.TextContentLine;
 import ink.myumoon.portholequest.PortholeQuest;
+import ink.myumoon.portholequest.client.sync.ClientOrders;
 import ink.myumoon.portholequest.model.QuestLogReadResult;
 import ink.myumoon.portholequest.model.QuestLogSnapshot;
 import ink.myumoon.portholequest.model.QuestFlowchartLayout.Shape;
@@ -193,16 +200,21 @@ public final class FtbqBridge {
                         }
                     });
                 }
-                var entries = ChapterEntryOrder.sort(definitions).stream()
+                var automatic = ChapterEntryOrder.sort(definitions).stream()
                         .map(definition -> visibleEntries.get(definition.entryId()))
                         .filter(java.util.Objects::nonNull).toList();
-                if (!entries.isEmpty()) {
+                if (!automatic.isEmpty()) {
+                    var override = ClientOrders.get(chapter.id);
+                    var entries = override == null ? automatic : ChapterEntryOrder.resolve(
+                            automatic.stream().map(QuestLogSnapshot.Entry::entryId).toList(), override)
+                            .stream().map(visibleEntries::get).toList();
                     chapters.add(new QuestLogSnapshot.Chapter(chapter.id, group.id,
                             chapter.getTitle().getString(), entries));
                     chapterHeaders.put(chapter.id, new QuestLogSnapshot.ChapterHeader(
                             String.join("\n", chapter.getRawSubtitle()), chapter.getIcon().getJson().toString(),
                             data.isStarted(chapter), data.isCompleted(chapter)));
-                    for (var entry : entries) {
+                    // Graph tie-breaking must remain independent of the reading order.
+                    for (var entry : automatic) {
                         if (questHeaders.containsKey(entry.questId())) continue;
                         Quest quest = file.getQuest(entry.questId());
                         if (quest == null) continue;
@@ -287,15 +299,28 @@ public final class FtbqBridge {
         var descriptionPages = new ArrayList<QuestLogSnapshot.DescriptionPage>();
         var descriptionLines = new ArrayList<String>();
         if (!hideText) {
-            List<Component> components = quest.getDescription();
+            var descriptionContent = quest.getDescription();
+            paginated = descriptionContent.stream().anyMatch(PageBreakContentLine.class::isInstance);
+            complexDescription |= descriptionContent.stream().anyMatch(ImageContentLine.class::isInstance);
             for (var pageIndex : quest.buildDescriptionIndex()) {
                 var pageParts = new ArrayList<QuestLogSnapshot.DescriptionPart>();
                 boolean previousLineWasImage = false;
-                for (int i = pageIndex.getFirst(); i <= pageIndex.getSecond() && i < components.size(); i++) {
-                    if (i < 0) continue;
-                    Component source = components.get(i);
+                for (int i = pageIndex.getFirst(); i <= pageIndex.getSecond() && i < descriptionContent.size(); i++) {
+                    var line = descriptionContent.get(i);
                     var lineParts = new ArrayList<QuestLogSnapshot.DescriptionPart>();
-                    appendDescriptionParts(parseDescriptionComponent(source), lineParts, Style.EMPTY, quest.id);
+                    Component source = switch (line) {
+                        case TextContentLine text -> parseDescriptionComponent(text.getComponent());
+                        case ItemContentLine item -> item.getResource().getHoverName();
+                        case FluidContentLine fluid -> fluid.getResource().getFluid().getFluidType().getDescription();
+                        default -> null;
+                    };
+                    if (line instanceof ImageContentLine image) {
+                        lineParts.add(QuestLogSnapshot.DescriptionPart.image(
+                                descriptionImageJson(() -> Icon.getIcon(image.getResource()), quest.id),
+                                image.getWidth(), image.getHeight(), image.getAlign().name(), image.isFit()));
+                    } else if (source != null) {
+                        appendDescriptionParts(source, lineParts, Style.EMPTY, quest.id);
+                    }
                     int firstImage = -1;
                     for (int partIndex = 0; partIndex < lineParts.size(); partIndex++) {
                         if (lineParts.get(partIndex).kind() == QuestLogSnapshot.DescriptionPart.Kind.IMAGE) {
@@ -309,16 +334,16 @@ public final class FtbqBridge {
                         lineParts.clear();
                         lineParts.add(image);
                     }
-                    if (!containsImage && source.getString().isBlank() && lineParts.isEmpty()) {
+                    if (!containsImage && source != null && source.getString().isBlank() && lineParts.isEmpty()) {
                         lineParts.add(QuestLogSnapshot.DescriptionPart.text(
                                 new com.google.gson.JsonPrimitive("").toString()));
                     }
+                    if (lineParts.isEmpty()) continue;
                     if (!pageParts.isEmpty() && !previousLineWasImage && !containsImage) {
                         pageParts.add(QuestLogSnapshot.DescriptionPart.text(
                                 new com.google.gson.JsonPrimitive("\n").toString()));
                     }
-                    if (lineParts.isEmpty()) continue;
-                    descriptionLines.add(source.getString());
+                    descriptionLines.add(source == null ? "" : source.getString());
                     pageParts.addAll(lineParts);
                     previousLineWasImage = containsImage;
                 }
@@ -394,13 +419,7 @@ public final class FtbqBridge {
                                                Style inheritedStyle, long questId) {
         Style style = component.getStyle().applyTo(inheritedStyle);
         if (component.getContents() instanceof ImageComponent image) {
-            String iconJson = "{}";
-            try {
-                if (image.getImage() != null) iconJson = image.getImage().getJson().toString();
-            } catch (RuntimeException exception) {
-                PortholeQuest.LOGGER.warn("Invalid FTBQ description image on quest {}", questId, exception);
-            }
-            parts.add(QuestLogSnapshot.DescriptionPart.image(iconJson,
+            parts.add(QuestLogSnapshot.DescriptionPart.image(descriptionImageJson(image::getImage, questId),
                     image.getWidth(), image.getHeight(), image.getAlign().name(), image.isFit()));
             return;
         } else if (!(component.getContents() instanceof PlainTextContents.LiteralContents literal)
@@ -418,6 +437,16 @@ public final class FtbqBridge {
         for (Component sibling : component.getSiblings()) {
             appendDescriptionParts(sibling, parts, style, questId);
         }
+    }
+
+    private static String descriptionImageJson(java.util.function.Supplier<Icon> image, long questId) {
+        try {
+            Icon icon = image.get();
+            if (icon != null) return icon.getJson().toString();
+        } catch (RuntimeException exception) {
+            PortholeQuest.LOGGER.warn("Invalid FTBQ description image on quest {}", questId, exception);
+        }
+        return "{}";
     }
 
     private static ChapterEntryOrder.Definition definition(long entryId, Quest quest) {
