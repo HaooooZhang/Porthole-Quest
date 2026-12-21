@@ -1146,8 +1146,20 @@ public final class QuestFlowchartLayout {
         }
 
         public double initialScrollY() {
-            if (verticalAnchorQuestId == null) return clamp(height / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
-            Node anchor = node(verticalAnchorQuestId);
+            Long target = verticalAnchorQuestId;
+            if (target == null) {
+                double centered = clamp(height / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
+                if (anchorQuestId == null) return centered;
+                // Keep the trunk centered unless filtering left the initial viewport empty.
+                int x = (int) Math.round(initialScrollX());
+                int y = (int) Math.round(centered);
+                for (Node n : nodes) {
+                    if (n.right() > x && n.x() < x + VIEWPORT_WIDTH
+                            && n.bottom() > y && n.y() < y + VIEWPORT_HEIGHT) return centered;
+                }
+                target = anchorQuestId;
+            }
+            Node anchor = node(target);
             if (anchor == null) return 0;
             return clamp(anchor.y() + NODE_HEIGHT / 2d - VIEWPORT_HEIGHT / 2d, 0, contentHeight() - VIEWPORT_HEIGHT);
         }

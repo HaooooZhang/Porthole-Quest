@@ -396,6 +396,16 @@ public final class QuestFlowchartLayoutCheck {
                         == QuestFlowchartLayout.VIEWPORT_WIDTH / 2d,
                 "Quest focus uses the same viewport width as the dialog");
 
+        var upper = new QuestFlowchartLayout.Node(starQuests.getFirst(), 12, 12, 0, -10);
+        var outside = new QuestFlowchartLayout.Node(starQuests.getLast(), 400, 432, 1, 0);
+        var hiddenTrunk = new QuestFlowchartLayout.Graph(List.of(upper, outside), List.of(), 440, 892, 1L, null);
+        require(hiddenTrunk.initialScrollY() == 0, "An empty chapter viewport falls back to its visible anchor");
+        var partialNode = new QuestFlowchartLayout.Node(starQuests.getLast(), 291, 432, 1, 0);
+        var visibleTrunk = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 1L, null);
+        require(visibleTrunk.initialScrollY() == 359, "Even a partially visible node preserves chapter centering");
+        var upperFocus = new QuestFlowchartLayout.Graph(List.of(upper, partialNode), List.of(), 440, 892, 1L, 1L);
+        require(upperFocus.initialScrollY() == 0, "Explicit quest focus still takes precedence");
+
         var crossingGraph = QuestFlowchartLayout.forChapter(crossingSnapshot(), 100);
         require(adjacentLayerCrossings(crossingGraph) == 0,
                 "Median sweeps remove crossings in an ordered branch graph");
