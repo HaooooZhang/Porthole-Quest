@@ -80,7 +80,7 @@ dependencies {
     implementation fg.deobf('curse.maven:ftb-library-forge-404465:8226927')
     implementation fg.deobf('curse.maven:ftb-teams-forge-404468:7499810')
     implementation fg.deobf('curse.maven:ftb-quests-forge-289412:8078538')
-    implementation fg.deobf('maven.modrinth:UfPdUeGy:9EEmLQY4')
+    implementation fg.deobf('maven.modrinth:UfPdUeGy:sH2EWmae')
 }
 
 tasks.named('processResources', ProcessResources).configure {

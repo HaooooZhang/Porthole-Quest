@@ -31,7 +31,7 @@ Use the builds for **Minecraft 1.20.1** and **Forge**. For multiplayer, install 
 | Porthole Quest | Matching versions | Client and server |
 | FTB Quests | 2001.4.22 or later in 2001.x | Client and server |
 | Architectury API, FTB Library, FTB Teams | Compatible with your FTB Quests build | Client and server |
-| ApricityUI | 1.2.9 or later in 1.x | Client and server |
+| ApricityUI (full) | 1.3.3 or later in 1.x | Client and server |
 
 On Forge, ApricityUI requires matching network channels on both sides during login.
 
