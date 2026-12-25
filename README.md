@@ -32,7 +32,7 @@ Use the builds for **Minecraft 1.21.1** and **NeoForge**. For multiplayer, insta
 | FTB Quests | 2101.1.42 or later | Client and server |
 | Architectury API, FTB Library, FTB Teams | 13.0.11+, 2101.1.41+, 2101.1.9+ respectively | Client and server |
 | FTB XMod Compat (optional) | 21.1.14+ when installed | Client and server |
-| ApricityUI | 1.2.9 or later | Client only |
+| ApricityUI (full) | 1.3.3 or later | Client only |
 
 ## Default controls
 

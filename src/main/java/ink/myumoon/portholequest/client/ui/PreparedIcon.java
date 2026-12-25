@@ -1,7 +1,7 @@
 package ink.myumoon.portholequest.client.ui;
 
 import com.google.gson.JsonParser;
-import com.sighs.apricityui.element.Item;
+import com.sighs.apricityui.element.AUIItem;
 import com.sighs.apricityui.element.Texture;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
@@ -30,7 +30,7 @@ final class PreparedIcon {
 
     Element createElement(Document document) {
         if (icon instanceof ItemIcon item) {
-            Item element = new Item(document);
+            AUIItem element = new AUIItem(document);
             element.setAttribute("interaction", "none");
             element.setIngredientStack(item.getStack());
             return element;

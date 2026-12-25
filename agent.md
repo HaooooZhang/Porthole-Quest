@@ -5,7 +5,7 @@
 - Target Minecraft `1.21.1`, NeoForge `21.1.256`, Java `21`.
 - Keep one NeoForge source set. Do not add Gradle subprojects or a multi-loader abstraction.
 - FTB Quests `2101.1.27` owns quest definitions, visibility, dependencies, progress, rewards, claims, tracking, synchronization, and server validation.
-- ApricityUI `1.2.7` renders the client journal. The journal UI is a presentation and navigation layer over FTBQ; the journal item itself is registered as shared mod content.
+- Full ApricityUI `1.3.3` renders the client journal. The journal UI is a presentation and navigation layer over FTBQ; the journal item itself is registered as shared mod content.
 - The formal design is `docs/design/porthole-quest-design.md`; art-specific requirements are in `docs/design/porthole-quest-art-requirements.md`. Treat those documents as product contracts. The formal design is still `in-design`; its Gate has not passed.
 - The quest journal item `portholequest:quest_journal` is in v1. It opens the same journal as J, has no default recipe, and is available in Tools & Utilities or through commands for modpack authors to use as an FTBQ reward.
 - Remove remaining NeoForge MDK example blocks, tabs, sample logs, and sample configuration. Add only product behavior defined in the design.

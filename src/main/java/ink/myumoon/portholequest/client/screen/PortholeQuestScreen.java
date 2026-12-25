@@ -627,7 +627,7 @@ public final class PortholeQuestScreen extends ApricityScreen {
         return document != null && document == boundDocument && document.isCurrentGeneration(boundGeneration)
                 && !listDirty && !detailDirty && !chapterDetailDirty
                 && Font.getMetricsRevision() == boundFontMetricsRevision
-                // AUI 1.2.9 reports pending layout/render commits through this single check.
+                // AUI reports pending layout/render commits through this single check.
                 && !document.hasPendingRenderState()
                 && (descriptionDialog == null || !descriptionDialog.isScrolling())
                 && (flowchartDialog == null || !flowchartDialog.isDragging());
